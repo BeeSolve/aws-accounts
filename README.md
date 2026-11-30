@@ -168,7 +168,7 @@ Options:
   --allow-destructive       Allow destructive operations (apply command)
   --redeploy-stacksets      Force re-deployment of security baseline StackSets (apply command)
   --ignore-unsupported      Proceed with non-destructive unsupported diffs (apply command)
-  --refresh                 Force state refresh before planning (plan command)
+  --refresh                 Re-fetch the state stored by the Lambda (plan, drift). Does not re-read live AWS; run `scan` for that
   --sso-start-url <url>     IAM Identity Center access portal URL (fallback: AWS_SSO_START_URL)
   --sso-session <name>      SSO session name for profile output (fallback: AWS_SSO_SESSION; default: sso)
   --help                    Show help

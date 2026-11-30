@@ -10,10 +10,12 @@
 
 ## How-To Guides
 
-| Guide                                               | Description                                                             |
-| --------------------------------------------------- | ----------------------------------------------------------------------- |
-| [Getting Started](./docs/how-to/getting-started.md) | Install the CLI, bootstrap, scan, edit `aws.config.ts`, plan and apply  |
-| [SCP Collection](./docs/how-to/scp-collection.md)   | Compose Service Control Policies programmatically via `./scpCollection` |
+| Guide                                                           | Description                                                                            |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [Getting Started](./docs/how-to/getting-started.md)             | Install the CLI, bootstrap, scan, edit `aws.config.ts`, plan and apply                 |
+| [New Organization](./docs/how-to/new-organization.md)           | Start from a fresh account: create the Organization, enable Identity Center, bootstrap |
+| [Existing Organization](./docs/how-to/existing-organization.md) | Adopt an existing Organization and Identity Center, handle resources created by hand   |
+| [SCP Collection](./docs/how-to/scp-collection.md)               | Compose Service Control Policies programmatically via `./scpCollection`                |
 
 ## Working Examples
 

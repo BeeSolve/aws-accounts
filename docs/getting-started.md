@@ -298,7 +298,7 @@ the Lambda role policy, now including `iam:GetSAMLProvider`), then re-sync:
 
 ```bash
 npx aws-accounts upgrade
-npx aws-accounts scan --refresh
+npx aws-accounts scan
 npx aws-accounts plan
 npx aws-accounts apply
 ```

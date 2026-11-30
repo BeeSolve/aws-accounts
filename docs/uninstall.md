@@ -34,7 +34,7 @@ aws lambda delete-function --function-name beesolve-aws-accounts --region <regio
 
 ```bash
 # Remove inline policy first
-aws iam delete-role-policy --role-name beesolve-aws-accounts-lambda-role --policy-name lambda-execution
+aws iam delete-role-policy --role-name beesolve-aws-accounts-lambda-role --policy-name beesolve-aws-accounts-execution-policy
 
 # Delete the role
 aws iam delete-role --role-name beesolve-aws-accounts-lambda-role
@@ -76,6 +76,16 @@ Your AWS Organization, accounts, Identity Center users, groups, permission sets,
 
 You can re-install and `bootstrap` + `init` at any time to pick up where you left off.
 
+## Deleting the Organization itself
+
+The tool does not delete your Organization, and AWS makes it slow to do by hand:
+
+- `delete-organization` requires an Organization with no member accounts.
+- `remove-account-from-organization` fails for accounts created through Organizations until you sign in to each account and add the standalone prerequisites (payment method and contact details), error `MEMBER_ACCOUNT_PAYMENT_INSTRUMENT_REQUIRED`.
+- Closed accounts remain in the Organization for up to 90 days.
+
+Plan for this if you want to repeat a from-scratch setup in the same account. A different AWS account is quicker.
+
 ## One-liner removal (all resources)
 
 ```bash
@@ -83,7 +93,7 @@ REGION=us-east-1
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 
 aws lambda delete-function --function-name beesolve-aws-accounts --region $REGION
-aws iam delete-role-policy --role-name beesolve-aws-accounts-lambda-role --policy-name lambda-execution
+aws iam delete-role-policy --role-name beesolve-aws-accounts-lambda-role --policy-name beesolve-aws-accounts-execution-policy
 aws iam delete-role --role-name beesolve-aws-accounts-lambda-role
 aws s3 rm s3://beesolve-aws-accounts-state-$ACCOUNT_ID-$REGION --recursive
 aws s3 rb s3://beesolve-aws-accounts-state-$ACCOUNT_ID-$REGION
