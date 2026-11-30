@@ -144,7 +144,7 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
   if (plan.operations.length === 0 && (stackSetOperations?.length ?? 0) === 0) {
     input.logger.log("No changes: aws.config.ts already matches the current remote state.");
     input.logger.log(
-      "If you expected changes, verify your config with aws-accounts validate or run with --refresh to fetch fresh state.",
+      "If you expected changes, verify your config with aws-accounts validate or run 'scan' to re-read live AWS (changes made outside this tool are not visible until you scan).",
     );
     return;
   }
@@ -211,7 +211,7 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
           );
           await writeStateCache(cachePath, error.partialState);
           input.logger.log("State cache updated with partial state.");
-          input.logger.log("Run aws-accounts scan --refresh to refresh state before retrying.");
+          input.logger.log("Run 'aws-accounts scan' to refresh state before retrying.");
           return;
         }
         throw new Error(formatLambdaError(error));

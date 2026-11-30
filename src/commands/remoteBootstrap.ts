@@ -16,6 +16,7 @@ import {
 import {
   CreateOrganizationCommand,
   DescribeOrganizationCommand,
+  EnableAWSServiceAccessCommand,
 } from "@aws-sdk/client-organizations";
 import type { BucketLocationConstraint } from "@aws-sdk/client-s3";
 import {
@@ -79,8 +80,12 @@ export async function runRemoteBootstrap(input: RemoteCommandInput): Promise<voi
   input.logger.log(`Region: ${resolvedRegion}`);
   input.logger.log(`Bucket: ${bucketName}`);
 
-  await ensureOrganization({ input });
-  await ensureIdentityCenter({ input, region: resolvedRegion });
+  const organizationReady = await ensureOrganization({ input });
+  if (!organizationReady) {
+    return;
+  }
+  await ensureAccountManagementTrustedAccess({ input });
+  const identityCenterInstance = await ensureIdentityCenter({ input, region: resolvedRegion });
 
   try {
     await input.s3Client.send(
@@ -154,7 +159,11 @@ export async function runRemoteBootstrap(input: RemoteCommandInput): Promise<voi
 
   const updatedContext =
     context != null
-      ? { ...context, deployment }
+      ? {
+          ...context,
+          identityCenter: identityCenterInstance ?? context.identityCenter,
+          deployment,
+        }
       : {
           version: "1",
           generatedAt: new Date().toISOString(),
@@ -164,7 +173,10 @@ export async function runRemoteBootstrap(input: RemoteCommandInput): Promise<voi
             rootId: "pending",
             graveyardOuId: "pending",
           },
-          identityCenter: { instanceArn: "pending", identityStoreId: "pending" },
+          identityCenter: identityCenterInstance ?? {
+            instanceArn: "pending",
+            identityStoreId: "pending",
+          },
           deployment,
         };
 
@@ -226,7 +238,7 @@ export async function runRemoteBootstrap(input: RemoteCommandInput): Promise<voi
   input.logger.log("  3. Run 'plan' to preview changes, then 'apply' to execute them");
 }
 
-async function ensureOrganization(props: { input: RemoteCommandInput }): Promise<void> {
+async function ensureOrganization(props: { input: RemoteCommandInput }): Promise<boolean> {
   let orgExists = true;
   let featureSet: string | undefined;
 
@@ -253,7 +265,7 @@ async function ensureOrganization(props: { input: RemoteCommandInput }): Promise
 
   if (orgExists) {
     props.input.logger.log("AWS Organization: exists (all features enabled)");
-    return;
+    return true;
   }
 
   props.input.logger.log("");
@@ -280,7 +292,7 @@ async function ensureOrganization(props: { input: RemoteCommandInput }): Promise
       const normalized = answer.trim().toLowerCase();
       if (normalized !== "y" && normalized !== "yes") {
         props.input.logger.log("Bootstrap cancelled.");
-        return;
+        return false;
       }
     } finally {
       readlineInterface.close();
@@ -289,17 +301,34 @@ async function ensureOrganization(props: { input: RemoteCommandInput }): Promise
 
   await props.input.organizationsClient.send(new CreateOrganizationCommand({ FeatureSet: "ALL" }));
   props.input.logger.log("Created AWS Organization with all features enabled.");
+  return true;
+}
+
+async function ensureAccountManagementTrustedAccess(props: {
+  input: RemoteCommandInput;
+}): Promise<void> {
+  // Scanning and updating member-account alternate contacts calls the AWS
+  // Account Management API with an AccountId, which requires trusted access.
+  await props.input.organizationsClient.send(
+    new EnableAWSServiceAccessCommand({ ServicePrincipal: "account.amazonaws.com" }),
+  );
+  props.input.logger.log("AWS Account Management trusted access: enabled");
+}
+
+interface IdentityCenterInstance {
+  instanceArn: string;
+  identityStoreId: string;
 }
 
 async function ensureIdentityCenter(props: {
   input: RemoteCommandInput;
   region: string;
-}): Promise<void> {
+}): Promise<IdentityCenterInstance | null> {
   const response = await props.input.ssoAdminClient.send(new ListInstancesCommand({}));
   if ((response.Instances ?? []).length > 0) {
     props.input.logger.log("IAM Identity Center: enabled");
     logSignInSetupGuidance(props.input.logger, props.region);
-    return;
+    return toSingleInstance(response.Instances ?? []);
   }
 
   const consoleUrl = `https://${props.region}.console.aws.amazon.com/singlesignon/home?region=${props.region}#/`;
@@ -337,7 +366,7 @@ async function ensureIdentityCenter(props: {
       if ((retryResponse.Instances ?? []).length > 0) {
         props.input.logger.log("IAM Identity Center: detected");
         logSignInSetupGuidance(props.input.logger, props.region);
-        return;
+        return toSingleInstance(retryResponse.Instances ?? []);
       }
       props.input.logger.log(
         "Identity Center not yet detected. Please ensure it is enabled and try again.",
@@ -346,6 +375,16 @@ async function ensureIdentityCenter(props: {
   } finally {
     readlineInterface.close();
   }
+}
+
+function toSingleInstance(
+  instances: Array<{ InstanceArn?: string; IdentityStoreId?: string }>,
+): IdentityCenterInstance | null {
+  const [instance] = instances;
+  if (instances.length !== 1 || instance?.InstanceArn == null || instance.IdentityStoreId == null) {
+    return null;
+  }
+  return { instanceArn: instance.InstanceArn, identityStoreId: instance.IdentityStoreId };
 }
 
 // Several Identity Center sign-in settings are Console-only; there is no

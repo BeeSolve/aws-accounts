@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import test, { mock } from "node:test";
 
@@ -19,6 +19,7 @@ const iamCalls: Array<SdkCall> = [];
 const lambdaCalls: Array<SdkCall> = [];
 const stsCalls: Array<SdkCall> = [];
 const ssoCalls: Array<SdkCall> = [];
+const organizationsCalls: Array<SdkCall> = [];
 
 function resetAllCalls(): void {
   s3Calls.length = 0;
@@ -26,6 +27,9 @@ function resetAllCalls(): void {
   lambdaCalls.length = 0;
   stsCalls.length = 0;
   ssoCalls.length = 0;
+  organizationsCalls.length = 0;
+  organizationMissing = false;
+  createOrganizationAnswer = "n";
 }
 
 // --- Scenario flags ---
@@ -36,6 +40,8 @@ let orgMgmtPermissionSetExists = false;
 let remoteMgmtPermissionSetExists = false;
 let orgMgmtShouldFail = false;
 let remoteMgmtShouldFail = false;
+let organizationMissing = false;
+let createOrganizationAnswer = "n";
 
 // --- Mock AWS SDK modules BEFORE importing remote.ts ---
 
@@ -330,6 +336,15 @@ mock.module("@aws-sdk/client-sso-admin", {
   },
 });
 
+mock.module("node:readline/promises", {
+  exports: {
+    createInterface: () => ({
+      question: async () => createOrganizationAnswer,
+      close: () => {},
+    }),
+  },
+});
+
 mock.module("@aws-sdk/credential-providers", {
   exports: {
     fromIni: () => undefined,
@@ -365,12 +380,24 @@ mock.module("@aws-sdk/client-cloudwatch-logs", {
 mock.module("@aws-sdk/client-organizations", {
   exports: {
     OrganizationsClient: class {
-      send = async () => ({ Organization: { FeatureSet: "ALL" } });
+      send = async (command: MockSdkCommand) => {
+        const commandName = command.constructor.name;
+        organizationsCalls.push({ commandName, input: command.input });
+        if (commandName === "DescribeOrganizationCommand" && organizationMissing) {
+          const error = new Error("not in use");
+          error.name = "AWSOrganizationsNotInUseException";
+          throw error;
+        }
+        return { Organization: { FeatureSet: "ALL" } };
+      };
     },
     CreateOrganizationCommand: class {
       constructor() {}
     },
     DescribeOrganizationCommand: class {
+      constructor() {}
+    },
+    EnableAWSServiceAccessCommand: class {
       constructor() {}
     },
   },
@@ -637,6 +664,113 @@ test("runRemoteBootstrap continues with first permission set when second fails",
       remoteMgmtShouldFail = false;
     }
   } finally {
+    await workspace.cleanup();
+  }
+});
+
+// --- Tests: Organization, trusted access and Identity Center instance recording ---
+
+function createBootstrapInput(props: { logger: ReturnType<typeof createCollectingLogger> }) {
+  return {
+    subcommand: "bootstrap" as const,
+    profile: undefined,
+    region: "us-east-1",
+    flags: {
+      yes: false,
+      refresh: false,
+      allowDestructive: false,
+      ignoreUnsupported: false,
+      redeployStacksets: false,
+    },
+    logger: props.logger,
+    overwriteConfirmation: async () => true,
+    stsClient: new STSClient({}),
+    s3Client: new S3Client({}),
+    iamClient: new IAMClient({}),
+    lambdaClient: new LambdaClient({}),
+    ssoAdminClient: new SSOAdminClient({}),
+    organizationsClient: new OrganizationsClient({}),
+  };
+}
+
+test("runRemoteBootstrap enables Account Management trusted access", async () => {
+  const workspace = await createTestWorkspace({ prefix: "remote-ps-test-" });
+  try {
+    resetAllCalls();
+    await setupWorkspace(workspace);
+    const originalCwd = process.cwd();
+    process.chdir(workspace.workspacePath);
+    try {
+      await runRemoteBootstrap(createBootstrapInput({ logger: createCollectingLogger() }));
+      const enableCall = organizationsCalls.find(
+        (call) => call.commandName === "EnableAWSServiceAccessCommand",
+      );
+      assert.ok(enableCall != null, "EnableAWSServiceAccess should be called");
+    } finally {
+      process.chdir(originalCwd);
+    }
+  } finally {
+    await workspace.cleanup();
+  }
+});
+
+test("runRemoteBootstrap records the detected Identity Center instance in the context file", async () => {
+  const workspace = await createTestWorkspace({ prefix: "remote-ps-test-" });
+  try {
+    resetAllCalls();
+    await setupWorkspace(workspace);
+    const contextPath = join(workspace.workspacePath, "aws.context.json");
+    const staleContext = createValidContextFile();
+    staleContext.identityCenter = {
+      instanceArn: "arn:aws:sso:::instance/ssoins-stale",
+      identityStoreId: "d-stale",
+    };
+    await writeFile(contextPath, JSON.stringify(staleContext, null, 2), "utf8");
+
+    const originalCwd = process.cwd();
+    process.chdir(workspace.workspacePath);
+    try {
+      await runRemoteBootstrap(createBootstrapInput({ logger: createCollectingLogger() }));
+      const written = JSON.parse(await readFile(contextPath, "utf8"));
+      assert.deepEqual(written.identityCenter, {
+        instanceArn: "arn:aws:sso:::instance/ssoins-123",
+        identityStoreId: "d-123",
+      });
+    } finally {
+      process.chdir(originalCwd);
+    }
+  } finally {
+    await workspace.cleanup();
+  }
+});
+
+test("runRemoteBootstrap stops when the user declines to create the Organization", async () => {
+  const workspace = await createTestWorkspace({ prefix: "remote-ps-test-" });
+  const originalIsTty = process.stdin.isTTY;
+  try {
+    resetAllCalls();
+    await setupWorkspace(workspace);
+    organizationMissing = true;
+    createOrganizationAnswer = "n";
+    process.stdin.isTTY = true;
+
+    const logger = createCollectingLogger();
+    const originalCwd = process.cwd();
+    process.chdir(workspace.workspacePath);
+    try {
+      await runRemoteBootstrap(createBootstrapInput({ logger }));
+      assert.ok(logger.logs.some((line) => line.includes("Bootstrap cancelled.")));
+      assert.equal(
+        organizationsCalls.some((call) => call.commandName === "EnableAWSServiceAccessCommand"),
+        false,
+      );
+      assert.equal(ssoCalls.length, 0, "Identity Center step must not run");
+      assert.equal(s3Calls.length, 0, "No resources should be created");
+    } finally {
+      process.chdir(originalCwd);
+    }
+  } finally {
+    process.stdin.isTTY = originalIsTty;
     await workspace.cleanup();
   }
 });

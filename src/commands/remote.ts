@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -100,8 +100,9 @@ export async function fetchCurrentState(props: {
     if (cache != null && isCacheFresh(cache, props.deployment.stateCacheTtlSeconds)) {
       const elapsedMinutes = Math.round((Date.now() - new Date(cache.fetchedAt).getTime()) / 60000);
       props.input.logger.log(
-        `Using cached state (fetched ${elapsedMinutes} minute(s) ago). Use --refresh to force a fresh fetch.`,
+        `Using cached state (fetched ${elapsedMinutes} minute(s) ago). Use --refresh to re-fetch the stored state, or run 'scan' to re-read live AWS.`,
       );
+      await syncGraveyardOuIdInContext({ state: cache.state });
       return cache.state;
     }
   }
@@ -148,8 +149,27 @@ export async function fetchCurrentState(props: {
 
   await writeStateCache(cachePath, state);
   props.input.logger.log("State cache updated.");
+  await syncGraveyardOuIdInContext({ state });
 
   return state;
+}
+
+export async function syncGraveyardOuIdInContext(props: { state: StateFile }): Promise<void> {
+  const context = await readAwsContextFromFile(contextFilePath);
+  if (context.organization.graveyardOuId !== "pending") {
+    return;
+  }
+  const graveyardOu = props.state.organization.organizationalUnits.find(
+    (organizationalUnit) => organizationalUnit.name === "Graveyard",
+  );
+  if (graveyardOu == null) {
+    return;
+  }
+  const updatedContext = {
+    ...context,
+    organization: { ...context.organization, graveyardOuId: graveyardOu.id },
+  };
+  await writeFile(contextFilePath, `${JSON.stringify(updatedContext, null, 2)}\n`, "utf8");
 }
 
 export function displayPlan(props: {
@@ -436,6 +456,31 @@ export async function applyLambdaRolePolicy(props: {
           "iam:ListRoleTags",
         ],
         Resource: "*",
+      },
+      {
+        // The first assignment in a management account makes Identity Center
+        // create the SAML provider (when absent) and the AWSReservedSSO_* role
+        // with the caller's permissions. Scoped to the reserved SSO resources.
+        Effect: "Allow",
+        Action: [
+          "iam:CreateSAMLProvider",
+          "iam:UpdateSAMLProvider",
+          "iam:CreateRole",
+          "iam:UpdateAssumeRolePolicy",
+          "iam:AttachRolePolicy",
+          "iam:DetachRolePolicy",
+          "iam:PutRolePolicy",
+          "iam:DeleteRolePolicy",
+          "iam:TagRole",
+          "iam:UntagRole",
+          "iam:PutRolePermissionsBoundary",
+          "iam:DeleteRolePermissionsBoundary",
+          "iam:DeleteRole",
+        ],
+        Resource: [
+          "arn:aws:iam::*:saml-provider/AWSSSO_*_DO_NOT_DELETE",
+          "arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*",
+        ],
       },
       {
         Effect: "Allow",

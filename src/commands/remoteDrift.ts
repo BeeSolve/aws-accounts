@@ -121,14 +121,14 @@ type DriftEntry = {
   context?: string;
 };
 
-type DriftSection = {
+export type DriftSection = {
   label: string;
   additions: Array<DriftEntry>;
   removals: Array<DriftEntry>;
   modifications: Array<DriftEntry>;
 };
 
-function computeConfigDrift(props: {
+export function computeConfigDrift(props: {
   config: AwsConfigModel;
   liveConfig: AwsConfigModel;
 }): Array<DriftSection> {
@@ -172,10 +172,18 @@ function computeOrganizationalUnitsDrift(props: {
     const liveAccountByName = new Map(liveOu.accounts.map((a) => [a.name, a]));
 
     for (const [accountName, liveAccount] of liveAccountByName) {
-      if (!configAccountByName.has(accountName)) {
+      const configAccount = configAccountByName.get(accountName);
+      if (configAccount == null) {
         additions.push({
           snippet: renderEntity(liveAccount),
           context: `account "${accountName}" in OU "${name}"`,
+        });
+        continue;
+      }
+      if (comparableAccount(configAccount) !== comparableAccount(liveAccount)) {
+        modifications.push({
+          snippet: renderEntity(liveAccount),
+          context: `account "${accountName}" differs - replace with`,
         });
       }
     }
@@ -299,7 +307,7 @@ function computePermissionSetsDrift(props: {
     if (!deepEqual(configPs, livePs)) {
       modifications.push({
         snippet: renderEntity(livePs),
-        context: `permission set "${name}" differs — replace with`,
+        context: `permission set "${name}" differs - replace with`,
       });
     }
   }
@@ -432,7 +440,7 @@ function computePoliciesDrift(props: {
       if (!deepEqual(configPolicy, livePolicy)) {
         modifications.push({
           snippet: renderEntity(livePolicy),
-          context: `policies.${category} "${name}" differs — replace with`,
+          context: `policies.${category} "${name}" differs - replace with`,
         });
       }
     }
@@ -448,6 +456,20 @@ function computePoliciesDrift(props: {
   }
 
   return { label: "policies", additions, removals, modifications };
+}
+
+function comparableAccount(account: {
+  email: string;
+  tags: Array<{ key: string; value: string }>;
+  alternateContacts?: Array<{ contactType: string }> | undefined;
+}): string {
+  return JSON.stringify({
+    email: account.email,
+    tags: [...account.tags].sort((left, right) => left.key.localeCompare(right.key)),
+    alternateContacts: [...(account.alternateContacts ?? [])].sort((left, right) =>
+      left.contactType.localeCompare(right.contactType),
+    ),
+  });
 }
 
 function renderEntity(value: unknown): string {

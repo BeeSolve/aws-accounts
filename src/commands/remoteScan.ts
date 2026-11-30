@@ -5,7 +5,12 @@ import { startProgressTimer } from "../helpers.js";
 import { invokeLambda } from "../lambdaClient.js";
 import { writeStateCache } from "../remoteStateCache.js";
 import type { RemoteCommandInput } from "./remote.js";
-import { cachePath, formatLambdaError, readDeploymentFromContext } from "./remote.js";
+import {
+  cachePath,
+  formatLambdaError,
+  readDeploymentFromContext,
+  syncGraveyardOuIdInContext,
+} from "./remote.js";
 
 export async function runRemoteScan(input: RemoteCommandInput): Promise<void> {
   const deployment = await readDeploymentFromContext();
@@ -48,4 +53,5 @@ export async function runRemoteScan(input: RemoteCommandInput): Promise<void> {
 
   await writeStateCache(cachePath, response.state);
   input.logger.log("State cache updated.");
+  await syncGraveyardOuIdInContext({ state: response.state });
 }
