@@ -1,5 +1,18 @@
 # @beesolve/aws-accounts
 
+## 1.9.6
+
+### Patch Changes
+
+- fbe2edb: `bootstrap` now records the detected IAM Identity Center instance in `aws.context.json` instead of a `pending` placeholder. On a fresh setup this was why the `OrganizationManagement` and `OrganizationRemoteManagement` permission sets were not created, and re-running `bootstrap` after recreating Identity Center kept a stale instance ARN.
+- 3dffcb7: Add how-to guides for starting from a brand-new AWS account and for adopting an existing Organization and Identity Center, including how resources created by hand are treated. Fix the role policy name in the uninstall instructions.
+- fbe2edb: - `drift` now reports account differences (email, tags, alternate contacts), not only added or missing accounts. Previously `plan` could propose a tag change that `drift` did not show.
+  - `plan`/`apply`/`drift`/`scan` now write the real Graveyard OU id into `aws.context.json` once it exists, replacing the `pending` placeholder left by `bootstrap`.
+  - `bootstrap` stops when you decline to create the missing AWS Organization instead of continuing to the Identity Center step.
+  - Clarified that `--refresh` re-fetches the Lambda-stored state and does not re-read live AWS (`scan` does). Fixed the apply-failure hint that referenced a non-existent `scan --refresh`.
+- fbe2edb: `bootstrap` now enables trusted access for AWS Account Management (`account.amazonaws.com`). Without it, `scan` failed with `Your organization must first enable trusted access with AWS Account Management` as soon as the organization contained a member account, because alternate contacts of member accounts are read through the Account Management API. Existing deployments: re-run `bootstrap`.
+- fbe2edb: Fix the first permission-set assignment into the management account of a fresh Identity Center failing with `AccessDenied` on `iam:CreateSAMLProvider`. The Lambda execution role now also holds the IAM write actions Identity Center needs to create the `AWSSSO_*_DO_NOT_DELETE` SAML provider and `AWSReservedSSO_*` roles, scoped to those resources. Run `upgrade` to reapply the policy on existing deployments.
+
 ## 1.9.5
 
 ### Patch Changes
