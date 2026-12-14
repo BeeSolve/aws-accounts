@@ -30,17 +30,23 @@ import { apply, getStateUrl, scan } from "./state.js";
 
 type LambdaResponse = LambdaResponsePayload;
 
-const s3Client = new S3Client({});
-const stsClient = new STSClient({});
-const cloudFormationClient = new CloudFormationClient({});
-const organizationsClient = new OrganizationsClient({});
-const ssoAdminClient = new SSOAdminClient({});
-const identityStoreClient = new IdentitystoreClient({});
-const accountClient = new AccountClient({});
+const sdkClientConfig = { maxAttempts: 10, retryMode: "standard" } as const;
+
+const s3Client = new S3Client(sdkClientConfig);
+const stsClient = new STSClient(sdkClientConfig);
+const cloudFormationClient = new CloudFormationClient(sdkClientConfig);
+const organizationsClient = new OrganizationsClient(sdkClientConfig);
+const ssoAdminClient = new SSOAdminClient(sdkClientConfig);
+const identityStoreClient = new IdentitystoreClient(sdkClientConfig);
+const accountClient = new AccountClient(sdkClientConfig);
 
 const managedByTag = { Key: "ManagedBy", Value: "beesolve-aws-accounts" };
 
-export async function handler(event: unknown): Promise<LambdaResponse> {
+interface HandlerContext {
+  getRemainingTimeInMillis(): number;
+}
+
+export async function handler(event: unknown, context?: HandlerContext): Promise<LambdaResponse> {
   try {
     const parseResult = v.safeParse(lambdaRequestSchema, event);
     if (!parseResult.success) {
@@ -84,6 +90,9 @@ export async function handler(event: unknown): Promise<LambdaResponse> {
         bucket,
         operations: request.operations,
         allowDestructive: request.allowDestructive,
+        expectedStateEtag: request.expectedStateEtag,
+        getRemainingTimeInMillis:
+          context != null ? () => context.getRemainingTimeInMillis() : undefined,
         organizationsClient,
         ssoAdminClient,
         identityStoreClient,

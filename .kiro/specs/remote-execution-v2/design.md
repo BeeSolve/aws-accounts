@@ -153,7 +153,8 @@ type InvokeLambdaProps = {
 };
 
 type LambdaInvokeResult =
-  { ok: true; response: LambdaResponsePayload } | { ok: false; error: LambdaInvokeError };
+  | { ok: true; response: LambdaResponsePayload }
+  | { ok: false; error: LambdaInvokeError };
 
 type LambdaInvokeError =
   | { kind: "validation"; details: string }
@@ -259,6 +260,7 @@ This avoids code duplication while keeping the Lambda bundle self-contained afte
 
 ```typescript
 import * as v from "valibot";
+
 import { operationSchema } from "../operations.js";
 
 // Base event structure
@@ -427,12 +429,13 @@ graph LR
 **`scripts/buildLambda.ts`** implementation outline:
 
 ```typescript
-import { build } from "esbuild";
 import { createWriteStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Writable } from "node:stream";
+
 import { ZipWriter, BlobReader } from "@zip.js/zip.js"; // or use archiver/yazl
+import { build } from "esbuild";
 
 await build({
   entryPoints: ["src/lambda/handler.ts"],

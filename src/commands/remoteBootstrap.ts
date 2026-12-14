@@ -21,7 +21,11 @@ import {
 import type { BucketLocationConstraint } from "@aws-sdk/client-s3";
 import {
   CreateBucketCommand,
+  PutBucketEncryptionCommand,
   PutBucketTaggingCommand,
+  PutBucketVersioningCommand,
+  PutPublicAccessBlockCommand,
+  type S3Client,
   type S3ServiceException,
 } from "@aws-sdk/client-s3";
 import type { SSOAdminClient } from "@aws-sdk/client-sso-admin";
@@ -56,10 +60,13 @@ import type { RemoteCommandInput } from "./remote.js";
 import {
   applyLambdaRolePolicy,
   contextFilePath,
+  defaultLambdaTimeoutSeconds,
   ensureLogGroup,
   lambdaFunctionName,
   lambdaRoleName,
+  lambdaRuntime,
   readLambdaZip,
+  resolveLambdaTimeoutSeconds,
   waitForLambdaReady,
 } from "./remote.js";
 
@@ -120,6 +127,8 @@ export async function runRemoteBootstrap(input: RemoteCommandInput): Promise<voi
     }),
   );
 
+  await hardenStateBucket({ s3Client: input.s3Client, bucketName });
+
   const { roleArn } = await ensureIamRole({
     iamClient: input.iamClient,
     bucketName,
@@ -140,7 +149,10 @@ export async function runRemoteBootstrap(input: RemoteCommandInput): Promise<voi
     bucketName,
     resolvedRegion,
     lambdaMemoryMb: context?.deployment?.lambdaMemoryMb,
-    lambdaTimeoutSeconds: context?.deployment?.lambdaTimeoutSeconds,
+    lambdaTimeoutSeconds: resolveLambdaTimeoutSeconds({
+      configured: context?.deployment?.lambdaTimeoutSeconds,
+    }),
+    identityCenterInstanceArn: (identityCenterInstance ?? context?.identityCenter)?.instanceArn,
     logger: input.logger,
   });
 
@@ -153,7 +165,9 @@ export async function runRemoteBootstrap(input: RemoteCommandInput): Promise<voi
     stateBucketName: bucketName,
     stateCacheTtlSeconds: 300,
     lambdaMemoryMb: context?.deployment?.lambdaMemoryMb ?? 1024,
-    lambdaTimeoutSeconds: context?.deployment?.lambdaTimeoutSeconds ?? 300,
+    lambdaTimeoutSeconds: resolveLambdaTimeoutSeconds({
+      configured: context?.deployment?.lambdaTimeoutSeconds,
+    }),
     cliVersion: cliVersionForBootstrap,
   };
 
@@ -488,6 +502,47 @@ async function getOrCreateIamRole(props: {
   return { roleArn };
 }
 
+async function hardenStateBucket(props: { s3Client: S3Client; bucketName: string }): Promise<void> {
+  await props.s3Client.send(
+    new PutPublicAccessBlockCommand({
+      Bucket: props.bucketName,
+      PublicAccessBlockConfiguration: {
+        BlockPublicAcls: true,
+        BlockPublicPolicy: true,
+        IgnorePublicAcls: true,
+        RestrictPublicBuckets: true,
+      },
+    }),
+  );
+  await props.s3Client.send(
+    new PutBucketEncryptionCommand({
+      Bucket: props.bucketName,
+      ServerSideEncryptionConfiguration: {
+        Rules: [{ ApplyServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } }],
+      },
+    }),
+  );
+  await props.s3Client.send(
+    new PutBucketVersioningCommand({
+      Bucket: props.bucketName,
+      VersioningConfiguration: { Status: "Enabled" },
+    }),
+  );
+}
+
+function buildLambdaEnvironment(props: {
+  bucketName: string;
+  identityCenterInstanceArn?: string;
+}): Record<string, string> {
+  const instanceArn = props.identityCenterInstanceArn;
+  return {
+    STATE_BUCKET_NAME: props.bucketName,
+    ...(instanceArn != null && instanceArn !== "" && instanceArn !== "pending"
+      ? { IDENTITY_CENTER_INSTANCE_ARN: instanceArn }
+      : {}),
+  };
+}
+
 async function ensureLambdaFunction(props: {
   lambdaClient: LambdaClient;
   roleArn: string;
@@ -496,6 +551,7 @@ async function ensureLambdaFunction(props: {
   resolvedRegion: string;
   lambdaMemoryMb?: number;
   lambdaTimeoutSeconds?: number;
+  identityCenterInstanceArn?: string;
   logger: Logger;
 }): Promise<string> {
   try {
@@ -522,11 +578,13 @@ async function ensureLambdaFunction(props: {
       new UpdateFunctionConfigurationCommand({
         FunctionName: lambdaFunctionName,
         MemorySize: props.lambdaMemoryMb ?? 1024,
-        Timeout: props.lambdaTimeoutSeconds ?? 300,
+        Timeout: props.lambdaTimeoutSeconds ?? defaultLambdaTimeoutSeconds,
+        Runtime: lambdaRuntime,
         Environment: {
-          Variables: {
-            STATE_BUCKET_NAME: props.bucketName,
-          },
+          Variables: buildLambdaEnvironment({
+            bucketName: props.bucketName,
+            identityCenterInstanceArn: props.identityCenterInstanceArn,
+          }),
         },
       }),
     );
@@ -570,6 +628,7 @@ async function ensureLambdaFunction(props: {
         bucketName: props.bucketName,
         lambdaMemoryMb: props.lambdaMemoryMb,
         lambdaTimeoutSeconds: props.lambdaTimeoutSeconds,
+        identityCenterInstanceArn: props.identityCenterInstanceArn,
         logger: props.logger,
       });
 
@@ -615,6 +674,7 @@ async function createLambdaFunctionWithRetry(props: {
   bucketName: string;
   lambdaMemoryMb?: number;
   lambdaTimeoutSeconds?: number;
+  identityCenterInstanceArn?: string;
   logger: Logger;
 }): Promise<string> {
   for (let attempt = 1; attempt <= iamPropagationMaxAttempts; attempt++) {
@@ -622,18 +682,19 @@ async function createLambdaFunctionWithRetry(props: {
       const createResult = await props.lambdaClient.send(
         new CreateFunctionCommand({
           FunctionName: lambdaFunctionName,
-          Runtime: "nodejs24.x",
+          Runtime: lambdaRuntime,
           Handler: "handler.handler",
           Role: props.roleArn,
           Code: { ZipFile: props.lambdaZip },
-          Timeout: props.lambdaTimeoutSeconds ?? 300,
+          Timeout: props.lambdaTimeoutSeconds ?? defaultLambdaTimeoutSeconds,
           MemorySize: props.lambdaMemoryMb ?? 1024,
           PackageType: "Zip",
           Architectures: ["arm64"],
           Environment: {
-            Variables: {
-              STATE_BUCKET_NAME: props.bucketName,
-            },
+            Variables: buildLambdaEnvironment({
+              bucketName: props.bucketName,
+              identityCenterInstanceArn: props.identityCenterInstanceArn,
+            }),
           },
           Tags: Object.fromEntries(
             getStandardTags("remote-execution").map((t) => [t.Key, t.Value]),

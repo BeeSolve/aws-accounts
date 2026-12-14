@@ -55,6 +55,9 @@ Destructive operations need `apply --allow-destructive`. To keep a resource, add
 - `plan --refresh` and `drift --refresh` re-fetch the state the Lambda stored. They do not re-read live AWS. After changes made in the Console or CLI, run `npx aws-accounts scan` first.
 - `drift` compares config to the last scanned state. Run `scan` before it when in doubt.
 - If an `apply` fails part-way, run `scan`, then `plan`, then `apply` again.
+- `apply` always fetches fresh state and refuses to run if the stored state changed after it computed the plan. Run it again to review a new plan.
+- If the Lambda runs short of time it saves its progress and stops with a count of remaining operations. Run `apply` again to continue. This is not a failure.
+- `apply` needs `--allow-destructive` for deletions. The Lambda enforces this too.
 
 ## See Also
 

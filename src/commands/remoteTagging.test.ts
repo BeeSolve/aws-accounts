@@ -64,6 +64,24 @@ mock.module("@aws-sdk/client-s3", {
         this.input = input;
       }
     },
+    PutBucketEncryptionCommand: class PutBucketEncryptionCommand {
+      input: unknown;
+      constructor(input: unknown) {
+        this.input = input;
+      }
+    },
+    PutBucketVersioningCommand: class PutBucketVersioningCommand {
+      input: unknown;
+      constructor(input: unknown) {
+        this.input = input;
+      }
+    },
+    PutPublicAccessBlockCommand: class PutPublicAccessBlockCommand {
+      input: unknown;
+      constructor(input: unknown) {
+        this.input = input;
+      }
+    },
     BucketLocationConstraint: {},
   },
 });
@@ -639,6 +657,83 @@ test("runRemoteBootstrap includes tags in CreateFunctionCommand when Lambda does
         getStandardTags("remote-execution").map((t) => [t.Key, t.Value]),
       );
       assert.deepEqual(createFnInput.Tags, expectedTags);
+    } finally {
+      process.chdir(originalCwd);
+    }
+  } finally {
+    await workspace.cleanup();
+  }
+});
+
+// --- Tests: bootstrap defaults and hardening ---
+
+test("runRemoteBootstrap hardens the state bucket, pins the runtime, timeout and IdC instance", async () => {
+  const workspace = await createTestWorkspace({ prefix: "remote-tag-test-" });
+  try {
+    resetAllCalls();
+    iamRoleExists = false;
+    lambdaFunctionExists = false;
+
+    await writeFile(
+      join(workspace.workspacePath, "aws.context.json"),
+      JSON.stringify(createValidContextFile(), null, 2),
+      "utf8",
+    );
+    await mkdir(join(workspace.workspacePath, "dist-lambda"), { recursive: true });
+    await writeFile(
+      join(workspace.workspacePath, "dist-lambda/lambda.zip"),
+      "fake-zip-content",
+      "utf8",
+    );
+
+    const originalCwd = process.cwd();
+    process.chdir(workspace.workspacePath);
+    try {
+      await runRemoteBootstrap({
+        subcommand: "bootstrap",
+        profile: undefined,
+        region: "us-east-1",
+        flags: {
+          yes: false,
+          refresh: false,
+          allowDestructive: false,
+          ignoreUnsupported: false,
+          redeployStacksets: false,
+        },
+        logger: noopLogger,
+        overwriteConfirmation: async () => true,
+        stsClient: new STSClient({}),
+        s3Client: new S3Client({}),
+        iamClient: new IAMClient({}),
+        lambdaClient: new LambdaClient({}),
+        ssoAdminClient: new SSOAdminClient({}),
+        organizationsClient: new OrganizationsClient({}),
+      });
+
+      const commandNames = s3Calls.map((call) => call.commandName);
+      assert.ok(commandNames.includes("PutPublicAccessBlockCommand"));
+      assert.ok(commandNames.includes("PutBucketEncryptionCommand"));
+      const versioningCall = s3Calls.find(
+        (call) => call.commandName === "PutBucketVersioningCommand",
+      );
+      assert.deepEqual(versioningCall?.input, {
+        Bucket: "beesolve-aws-accounts-state-123456789012-us-east-1",
+        VersioningConfiguration: { Status: "Enabled" },
+      });
+
+      const createFnCall = lambdaCalls.find((call) => call.commandName === "CreateFunctionCommand");
+      // eslint-disable-next-line typescript/no-unsafe-type-assertion
+      const createFnInput = createFnCall?.input as {
+        Runtime: string;
+        Timeout: number;
+        Environment: { Variables: Record<string, string> };
+      };
+      assert.equal(createFnInput.Runtime, "nodejs26.x");
+      assert.equal(createFnInput.Timeout, 1800);
+      assert.equal(
+        createFnInput.Environment.Variables.IDENTITY_CENTER_INSTANCE_ARN,
+        "arn:aws:sso:::instance/ssoins-123",
+      );
     } finally {
       process.chdir(originalCwd);
     }

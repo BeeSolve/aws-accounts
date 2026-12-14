@@ -67,6 +67,24 @@ mock.module("@aws-sdk/client-s3", {
         this.input = input;
       }
     },
+    PutBucketEncryptionCommand: class PutBucketEncryptionCommand {
+      input: unknown;
+      constructor(input: unknown) {
+        this.input = input;
+      }
+    },
+    PutBucketVersioningCommand: class PutBucketVersioningCommand {
+      input: unknown;
+      constructor(input: unknown) {
+        this.input = input;
+      }
+    },
+    PutPublicAccessBlockCommand: class PutPublicAccessBlockCommand {
+      input: unknown;
+      constructor(input: unknown) {
+        this.input = input;
+      }
+    },
     BucketLocationConstraint: {},
   },
 });

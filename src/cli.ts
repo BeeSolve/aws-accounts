@@ -10,11 +10,7 @@ import { SSOAdminClient } from "@aws-sdk/client-sso-admin";
 import { STSClient } from "@aws-sdk/client-sts";
 
 import { buildAwsClientConfig, resolveAwsProfile, resolveAwsRegion } from "./awsClientConfig.js";
-import {
-  checkForNewVersionIfNeeded,
-  readAwsContextFromFile,
-  readPackageVersion,
-} from "./awsConfig.js";
+import { readAwsContextFromFile, readPackageVersion } from "./awsConfig.js";
 import { runConfigRevealCommand } from "./commands/configReveal.js";
 import { runGraveyardCloseCommand, runGraveyardCommand } from "./commands/graveyard.js";
 import { runProfileCommand } from "./commands/profile.js";
@@ -32,6 +28,7 @@ import { runValidateCommand } from "./commands/validate.js";
 import { classifyCliError, exitCodeForCliErrorKind, toUsageError } from "./error.js";
 import { assertUnreachable } from "./helpers.js";
 import { consoleLogger, type Logger } from "./logger.js";
+import { checkForNewVersionIfNeeded, defaultVersionCheckStatePath } from "./versionCheck.js";
 
 const commands = [
   "bootstrap",
@@ -61,7 +58,6 @@ async function main(): Promise<void> {
       profile: { type: "string" },
       region: { type: "string" },
       yes: { type: "boolean", default: false },
-      json: { type: "boolean", default: false },
       "ignore-unsupported": { type: "boolean", default: false },
       "allow-destructive": { type: "boolean", default: false },
       "redeploy-stacksets": { type: "boolean", default: false },
@@ -92,7 +88,7 @@ async function main(): Promise<void> {
     region,
   });
 
-  await checkForNewVersionIfNeeded({ contextPath, logger });
+  await checkForNewVersionIfNeeded({ statePath: defaultVersionCheckStatePath(), logger });
 
   if (command === "regenerate") {
     const overwriteConfirmation = buildOverwriteConfirmation({
@@ -241,6 +237,7 @@ function printHelp(logger: Logger): void {
   logger.log(`  ${cmd} init [--profile <name>] [--region <region>] [--yes]`);
   logger.log(`  ${cmd} regenerate [--yes]`);
   logger.log(`  ${cmd} validate`);
+  logger.log(`  ${cmd} config reveal [--force]`);
   logger.log(`  ${cmd} graveyard`);
   logger.log(`  ${cmd} graveyard close`);
   logger.log(
@@ -248,13 +245,18 @@ function printHelp(logger: Logger): void {
   );
   logger.log(`  ${cmd} plan [--profile <name>] [--region <region>] [--refresh]`);
   logger.log(
-    `  ${cmd} apply [--profile <name>] [--region <region>] [--yes] [--allow-destructive] [--ignore-unsupported]`,
+    `  ${cmd} apply [--profile <name>] [--region <region>] [--yes] [--allow-destructive] [--ignore-unsupported] [--redeploy-stacksets]`,
   );
   logger.log(`  ${cmd} upgrade [--profile <name>] [--region <region>]`);
   logger.log(`  ${cmd} drift [--profile <name>] [--region <region>] [--refresh]`);
   logger.log("");
   logger.log("Environment fallback:");
   logger.log("  AWS_PROFILE, AWS_REGION, AWS_DEFAULT_REGION");
+  logger.log("");
+  logger.log("Other environment variables:");
+  logger.log(
+    "  AWS_ACCOUNTS_DISABLE_VERSION_CHECK=1 (or NO_UPDATE_NOTIFIER=1) turns off the npm version check",
+  );
 }
 
 type BuildOverwriteConfirmationProps = {

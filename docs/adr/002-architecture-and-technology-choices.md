@@ -23,8 +23,9 @@ Key requirements:
 
 ### Runtime and Language
 
-- **Node.js 24+** with TypeScript 6+ (native type stripping, no transpilation step for development)
-- **esbuild** for production builds (unbundled ESM output, fast compilation)
+- **Node.js 24+** for the CLI (tested on 24 and 26) and the `nodejs26.x` Lambda runtime, written in TypeScript
+- **esbuild** compiles the CLI to unbundled ESM and bundles the Lambda handler; `tsc` only type-checks and emits declarations. Scripts under `scripts/` run through Node's native type stripping.
+- **mise** pins the development Node.js version (`mise.toml`); **npm** is the package manager
 - **No barrel files** — direct imports between modules
 
 ### Validation
@@ -43,8 +44,9 @@ Key requirements:
 ### AWS SDK
 
 - **AWS SDK v3** with individual client packages
-- Default `StandardRetryStrategy` for retries — no custom retry helpers
+- `StandardRetryStrategy` for retries, no custom retry helpers. The Lambda clients raise `maxAttempts` to 10 because a full scan of a large organization can be throttled; see [ADR 009](./009-apply-time-budget-state-etag-and-destructive-gate.md)
 - Inline pagination (`do { ... } while (NextToken != null)`)
+- Scans issue independent reads through `mapWithConcurrency` (bounded, order-preserving) instead of serial loops or unbounded `Promise.all`
 - Client injection via props — commands never instantiate their own clients
 
 ### State Management
@@ -65,7 +67,7 @@ Key requirements:
 
 - `plan` computes diff between desired (`aws.config.ts`) and actual (remote state)
 - `apply` recomputes plan inline and executes via Lambda (no saved plan artifact in v1)
-- Destructive operations require explicit `--allow-destructive` flag
+- Destructive operations require explicit `--allow-destructive` flag, checked by the CLI and again by the Lambda
 - Unsupported diffs block apply by default; `--ignore-unsupported` proceeds past non-destructive ones
 
 ### Code Organization
@@ -82,4 +84,4 @@ Key requirements:
 - Valibot schemas serve as both runtime validation and type source
 - esbuild keeps builds fast (sub-second for the full project)
 - Lambda execution simplifies IAM requirements for end users
-- No saved plan artifact means apply always recomputes (acceptable for single-operator use)
+- No saved plan artifact means apply always recomputes from freshly fetched state; the state ETag guards against changes between plan and apply (see ADR 009)

@@ -42,13 +42,22 @@ aws iam delete-role --role-name beesolve-aws-accounts-lambda-role
 
 ### 3. Delete the S3 bucket
 
+The bucket has versioning enabled, so `aws s3 rm --recursive` is not enough: it only adds delete markers. Delete every object version and delete marker, then the bucket:
+
 ```bash
-# Empty the bucket first
-aws s3 rm s3://beesolve-aws-accounts-state-<accountId>-<region> --recursive
+BUCKET=beesolve-aws-accounts-state-<accountId>-<region>
+
+# Delete all object versions
+aws s3api delete-objects --bucket $BUCKET --delete "$(aws s3api list-object-versions --bucket $BUCKET --output json --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}')"
+
+# Delete all delete markers (skip this command if the previous one left nothing behind)
+aws s3api delete-objects --bucket $BUCKET --delete "$(aws s3api list-object-versions --bucket $BUCKET --output json --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}')"
 
 # Delete the bucket
-aws s3 rb s3://beesolve-aws-accounts-state-<accountId>-<region>
+aws s3 rb s3://$BUCKET
 ```
+
+`delete-objects` removes up to 1000 versions per call. Repeat the first command if the bucket holds more.
 
 ### 4. (Optional) Delete the CloudWatch log group
 
@@ -95,7 +104,9 @@ ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 aws lambda delete-function --function-name beesolve-aws-accounts --region $REGION
 aws iam delete-role-policy --role-name beesolve-aws-accounts-lambda-role --policy-name beesolve-aws-accounts-execution-policy
 aws iam delete-role --role-name beesolve-aws-accounts-lambda-role
-aws s3 rm s3://beesolve-aws-accounts-state-$ACCOUNT_ID-$REGION --recursive
-aws s3 rb s3://beesolve-aws-accounts-state-$ACCOUNT_ID-$REGION
+BUCKET=beesolve-aws-accounts-state-$ACCOUNT_ID-$REGION
+aws s3api delete-objects --bucket $BUCKET --delete "$(aws s3api list-object-versions --bucket $BUCKET --output json --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}')"
+aws s3api delete-objects --bucket $BUCKET --delete "$(aws s3api list-object-versions --bucket $BUCKET --output json --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}')" 2>/dev/null
+aws s3 rb s3://$BUCKET
 aws logs delete-log-group --log-group-name /aws/lambda/beesolve-aws-accounts --region $REGION 2>/dev/null
 ```

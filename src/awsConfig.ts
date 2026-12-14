@@ -31,7 +31,9 @@ const deploymentSchema = v.strictObject({
   stateBucketName: v.string(),
   stateCacheTtlSeconds: v.number(),
   lambdaMemoryMb: v.optional(v.number()),
-  lambdaTimeoutSeconds: v.optional(v.number()),
+  lambdaTimeoutSeconds: v.optional(
+    v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1800)),
+  ),
   logsRetentionDays: v.optional(v.number()),
   cliVersion: v.string(),
 });
@@ -52,6 +54,7 @@ const awsContextSchema = v.strictObject({
     identityStoreId: nonEmptyString,
   }),
   deployment: v.optional(deploymentSchema),
+  // Deprecated: written by versions before 1.10; the check timestamp now lives in the user cache.
   versionCheckLastRunAt: v.optional(nonEmptyString),
 });
 
@@ -481,65 +484,6 @@ export async function loadAwsConfigModelFromTsFile(props: {
 
 export async function readAwsContextFromFile(path: string): Promise<AwsContextFile> {
   return readAwsContextFile(path);
-}
-
-const versionCheckTtlMs = 24 * 60 * 60 * 1000;
-
-export async function checkForNewVersionIfNeeded(props: {
-  contextPath: string;
-  logger: Logger;
-}): Promise<void> {
-  try {
-    let lastCheckedAt: string | undefined;
-    let rawContext: Record<string, unknown> | undefined;
-    try {
-      const raw = await readFile(props.contextPath, "utf8");
-      // eslint-disable-next-line typescript/no-unsafe-type-assertion
-      rawContext = JSON.parse(raw) as Record<string, unknown>;
-      lastCheckedAt =
-        typeof rawContext.versionCheckLastRunAt === "string"
-          ? rawContext.versionCheckLastRunAt
-          : undefined;
-    } catch {
-      // context file absent — proceed without TTL guard
-    }
-
-    if (lastCheckedAt != null) {
-      const elapsed = Date.now() - new Date(lastCheckedAt).getTime();
-      if (elapsed < versionCheckTtlMs) return;
-    }
-
-    const [currentVersion, latestVersion] = await Promise.all([
-      readPackageVersion(),
-      fetchLatestNpmVersion(),
-    ]);
-
-    if (rawContext != null) {
-      await writeFile(
-        props.contextPath,
-        JSON.stringify({ ...rawContext, versionCheckLastRunAt: new Date().toISOString() }, null, 2),
-        "utf8",
-      );
-    }
-
-    if (latestVersion !== currentVersion) {
-      props.logger.log("");
-      props.logger.log(
-        `A new version of aws-accounts is available: ${latestVersion} (you have ${currentVersion}). Run: npx @beesolve/aws-accounts@latest upgrade`,
-      );
-    }
-  } catch {
-    // version check is best-effort — never block or crash the CLI
-  }
-}
-
-async function fetchLatestNpmVersion(): Promise<string> {
-  const response = await fetch("https://registry.npmjs.org/@beesolve/aws-accounts/latest");
-  if (!response.ok) throw new Error(`npm registry returned ${response.status}`);
-  // eslint-disable-next-line typescript/no-unsafe-type-assertion
-  const body = (await response.json()) as { version?: unknown };
-  if (typeof body.version !== "string") throw new Error("Unexpected npm registry response.");
-  return body.version;
 }
 
 export async function readPackageVersion(): Promise<string> {

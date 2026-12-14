@@ -68,7 +68,7 @@ npx aws-accounts apply
 3. **Edit** — modify `aws.config.ts` to model your desired org structure
 4. **Sync** — `plan` shows what will change; `apply` executes it
 
-Requires **Node.js 24+**.
+Requires **Node.js 24+** (tested on 24 and 26). The deployed Lambda runs on `nodejs26.x`.
 
 ## Commands
 
@@ -125,8 +125,11 @@ Action: [iam.s3("GetObject"), iam.identitystore("CreateGroupMembership")];
 - Create, rename, and delete OUs (delete requires `--allow-destructive`)
 - Move accounts between OUs
 - Create and rename member accounts
-- Reconcile account resource tags
+- Reconcile account resource tags and alternate contacts (billing, operations, security)
 - Park removed accounts in a `Graveyard` OU (`--allow-destructive`)
+- Create, update, attach, detach and delete organization policies: SCPs, RCPs, tag policies, AI services opt-out policies and backup policies (detach and delete require `--allow-destructive`)
+- Register and deregister delegated administrators (deregistering requires `--allow-destructive`)
+- Deploy the opt-in security baseline (CloudTrail, AWS Config, GuardDuty, root access management) through CloudFormation StackSets, see [Security Baseline](./docs/security-baseline.md)
 
 ### IAM Identity Center
 
@@ -137,15 +140,18 @@ Action: [iam.s3("GetObject"), iam.identitystore("CreateGroupMembership")];
 - Create, update, and delete permission sets
 - Set permission set session duration (ISO-8601, e.g. `"PT8H"` — default 1h, max 12h)
 - Manage inline policies, AWS managed policies, and customer-managed policy references
+- Set permission set permissions boundaries
+- Configure attributes for access control (ABAC)
 - Grant and revoke account assignments
 - Reprovision changed permission sets
 
 ## Plan/Apply Safety
 
-- `plan` fetches current remote state before computing the diff
-- `apply` recomputes the plan before executing — no stale operations
-- Destructive operations require `--allow-destructive`
-- Human-readable previews mark destructive operations explicitly
+- `plan` uses the cached remote state while it is fresh (default 300 seconds, `--refresh` forces a fetch). The cache can lag behind changes made by other operators, so treat `plan` as a preview.
+- `apply` never uses the cache. It fetches the stored state, computes the plan from it, and sends the state's ETag to the Lambda. If the stored state changed in the meantime (another operator applied, or `scan` ran), the Lambda refuses with "state changed" and applies nothing. Run `apply` again to review a fresh plan.
+- Destructive operations require `--allow-destructive`. The CLI checks this, and the Lambda enforces it again before executing anything.
+- Human-readable previews mark destructive operations explicitly.
+- The Lambda has a time limit (30 minutes by default, the AWS maximum). Before each operation it checks the time left. If there is not enough for another slow operation (account creation can take minutes), it stops, saves the progress and reports how many operations remain. Run `apply` again to continue. StackSet deployment waits until all operations are applied.
 
 ### Recovery after failed apply
 
@@ -164,13 +170,13 @@ Options:
   --profile <name>          AWS profile (fallback: AWS_PROFILE)
   --region <region>         AWS region (fallback: AWS_REGION, AWS_DEFAULT_REGION)
   --yes                     Skip interactive confirmations
-  --json                    Output plan as JSON (plan command)
   --allow-destructive       Allow destructive operations (apply command)
   --redeploy-stacksets      Force re-deployment of security baseline StackSets (apply command)
   --ignore-unsupported      Proceed with non-destructive unsupported diffs (apply command)
   --refresh                 Re-fetch the state stored by the Lambda (plan, drift). Does not re-read live AWS; run `scan` for that
   --sso-start-url <url>     IAM Identity Center access portal URL (fallback: AWS_SSO_START_URL)
   --sso-session <name>      SSO session name for profile output (fallback: AWS_SSO_SESSION; default: sso)
+  --force                   Overwrite existing files (config reveal command)
   --help                    Show help
 ```
 
@@ -193,7 +199,19 @@ The CLI delegates all AWS operations to a deployed Lambda. Day-to-day usage requ
 
 `bootstrap` and `upgrade` require broader permissions (S3, IAM, Lambda, SSO).
 
-Commands needing no AWS permissions: `regenerate`, `validate`, `graveyard`.
+Commands needing no AWS permissions: `regenerate`, `validate`, `graveyard`, `profile`, `config reveal`.
+
+### Trust boundary: `lambda:InvokeFunction` is administrator access
+
+The Lambda role can manage Organizations, IAM Identity Center and Account settings, deploy CloudFormation StackSets with IAM capabilities into member accounts, and assume `BeesolveSecuritySetupRole` in them. The Lambda accepts any valid request from anyone allowed to invoke it. It does not know who the caller is, and the `allowDestructive` flag in the request is supplied by the caller. The destructive-operation check protects against mistakes, it does not stop a caller who sends `allowDestructive: true`.
+
+Grant `lambda:InvokeFunction` on `beesolve-aws-accounts` only to people and roles you would also trust with the Organization management account. The `OrganizationManagement` permission set that `bootstrap` creates carries that same trust.
+
+### Lambda settings
+
+`bootstrap` and `upgrade` deploy the function on `nodejs26.x` with a 1800 second (30 minute) timeout and 1024 MB of memory. Override them in `aws.context.json` under `deployment` (`lambdaTimeoutSeconds`, 1 to 1800, and `lambdaMemoryMb`), then run `upgrade`. `upgrade` raises a legacy 300 second timeout to 1800 seconds.
+
+The state bucket has versioning, default encryption (SSE-S3) and a public access block enabled. The Lambda role cannot delete object versions, so earlier versions of `state.json` stay available for recovery.
 
 ## SCP Patterns
 
@@ -252,7 +270,11 @@ Run `npx aws-accounts init` (delete `aws.config.ts` first). This rewrites config
 
 ### Multiple Identity Center instances?
 
-The CLI will fail and require `--instance-arn`.
+`scan` fails and lists the instance ARNs when it finds more than one. The Lambda picks the instance named in its `IDENTITY_CENTER_INSTANCE_ARN` environment variable. `bootstrap` sets this variable from the instance in `aws.context.json`, so after `bootstrap` the choice is fixed. There is no `--instance-arn` flag.
+
+### How do I turn off the version check?
+
+Set `AWS_ACCOUNTS_DISABLE_VERSION_CHECK=1` (or `NO_UPDATE_NOTIFIER=1`). By default the CLI asks the npm registry for the latest version at most once every 24 hours, with a 3 second timeout, and remembers the time in `~/.cache/aws-accounts/version-check.json` (or `$XDG_CACHE_HOME`).
 
 ## License
 

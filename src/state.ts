@@ -223,6 +223,8 @@ export type WorkingState = {
     delegatedAdministratorsByKey: Record<string, DelegatedAdministratorState>;
   };
   identityCenter: WorkingIdentityCenterState;
+  deployedStackSets: StateFile["deployedStackSets"];
+  pendingStackSetOperations: StateFile["pendingStackSetOperations"];
 };
 
 export function validateState(value: unknown): StateFile {
@@ -258,6 +260,8 @@ export function createWorkingState(props: { state: StateFile }): WorkingState {
     identityCenter: createWorkingIdentityCenterState({
       identityCenter: props.state.identityCenter,
     }),
+    deployedStackSets: structuredClone(props.state.deployedStackSets),
+    pendingStackSetOperations: structuredClone(props.state.pendingStackSetOperations),
   };
 }
 
@@ -293,6 +297,14 @@ export function materializeWorkingState(props: { workingState: WorkingState }): 
         props.workingState.identityCenter.accessControlAttributes,
       ),
     },
+    ...(props.workingState.deployedStackSets != null
+      ? { deployedStackSets: structuredClone(props.workingState.deployedStackSets) }
+      : {}),
+    ...(props.workingState.pendingStackSetOperations != null
+      ? {
+          pendingStackSetOperations: structuredClone(props.workingState.pendingStackSetOperations),
+        }
+      : {}),
   };
 }
 

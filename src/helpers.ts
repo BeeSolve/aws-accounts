@@ -163,3 +163,29 @@ export function getErrorCode(error: unknown): string | undefined {
   }
   return undefined;
 }
+
+/**
+ * Maps `items` through an async `mapper` with at most `concurrency` calls in flight.
+ * Results keep the order of `items`, so output stays deterministic. Rejects on the first failure.
+ */
+export async function mapWithConcurrency<T, R>(props: {
+  items: ReadonlyArray<T>;
+  concurrency: number;
+  mapper: (item: T, index: number) => Promise<R>;
+}): Promise<Array<R>> {
+  if (!Number.isInteger(props.concurrency) || props.concurrency < 1) {
+    throw new Error(`concurrency must be a positive integer, received ${props.concurrency}.`);
+  }
+  const results = new Array<R>();
+  let nextIndex = 0;
+  const worker = async (): Promise<void> => {
+    let index = nextIndex++;
+    while (index < props.items.length) {
+      results[index] = await props.mapper(props.items[index], index);
+      index = nextIndex++;
+    }
+  };
+  const workerCount = Math.min(props.concurrency, props.items.length);
+  await Promise.all(Array.from({ length: workerCount }, worker));
+  return results;
+}

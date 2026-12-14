@@ -20,6 +20,7 @@ import {
   upsertAccountInWorkingState,
   upsertOrganizationalUnitInWorkingState,
   validateState,
+  type StateFile,
 } from "./state.js";
 
 test("validateState rejects unknown fields", () => {
@@ -336,3 +337,71 @@ function createSampleState() {
     },
   };
 }
+
+test("working state round trip keeps the StackSet bookkeeping", () => {
+  const state: StateFile = {
+    version: "1",
+    generatedAt: "2026-01-01T00:00:00.000Z",
+    organization: {
+      organizationId: "o-1",
+      rootId: "r-1",
+      organizationalUnits: [],
+      accounts: [],
+    },
+    identityCenter: {
+      instanceArn: "arn:aws:sso:::instance/ssoins-1",
+      identityStoreId: "d-1",
+      users: [],
+      groups: [],
+      groupMemberships: [],
+      permissionSets: [],
+      accountAssignments: [],
+      accessRoles: [],
+      accessControlAttributes: [],
+    },
+    deployedStackSets: [{ name: "security-setup", targets: ["ou-1"] }],
+    pendingStackSetOperations: [
+      {
+        stackSetName: "security-setup",
+        operationId: "op-1",
+        startedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  };
+
+  const roundTripped = materializeWorkingState({
+    workingState: createWorkingState({ state }),
+  });
+
+  assert.deepEqual(roundTripped.deployedStackSets, state.deployedStackSets);
+  assert.deepEqual(roundTripped.pendingStackSetOperations, state.pendingStackSetOperations);
+});
+
+test("working state round trip does not invent StackSet fields", () => {
+  const state: StateFile = {
+    version: "1",
+    generatedAt: "2026-01-01T00:00:00.000Z",
+    organization: {
+      organizationId: "o-1",
+      rootId: "r-1",
+      organizationalUnits: [],
+      accounts: [],
+    },
+    identityCenter: {
+      instanceArn: "arn:aws:sso:::instance/ssoins-1",
+      identityStoreId: "d-1",
+      users: [],
+      groups: [],
+      groupMemberships: [],
+      permissionSets: [],
+      accountAssignments: [],
+      accessRoles: [],
+      accessControlAttributes: [],
+    },
+  };
+
+  const roundTripped = materializeWorkingState({ workingState: createWorkingState({ state }) });
+
+  assert.equal("deployedStackSets" in roundTripped, false);
+  assert.equal("pendingStackSetOperations" in roundTripped, false);
+});

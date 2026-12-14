@@ -11,7 +11,9 @@ import { getErrorName } from "../helpers.js";
 import type { RemoteCommandInput } from "./remote.js";
 import {
   contextFilePath,
+  lambdaRuntime,
   readDeploymentFromContext,
+  resolveLambdaTimeoutSeconds,
   readLambdaZip,
   waitForLambdaReady,
   applyLambdaRolePolicy,
@@ -38,11 +40,20 @@ export async function runRemoteUpgrade(input: RemoteCommandInput): Promise<void>
   input.logger.log(`Lambda updated. Last modified: ${lastModified}`);
 
   await waitForLambdaReady(input.lambdaClient, deployment.lambdaArn);
+  const lambdaTimeoutSeconds = resolveLambdaTimeoutSeconds({
+    configured: deployment.lambdaTimeoutSeconds,
+  });
+  if (lambdaTimeoutSeconds !== deployment.lambdaTimeoutSeconds) {
+    input.logger.log(
+      `Raising Lambda timeout from ${deployment.lambdaTimeoutSeconds ?? "unset"}s to ${lambdaTimeoutSeconds}s so long-running applies can finish.`,
+    );
+  }
   await input.lambdaClient.send(
     new UpdateFunctionConfigurationCommand({
       FunctionName: deployment.lambdaArn,
       MemorySize: deployment.lambdaMemoryMb ?? 1024,
-      Timeout: deployment.lambdaTimeoutSeconds ?? 300,
+      Timeout: lambdaTimeoutSeconds,
+      Runtime: lambdaRuntime,
     }),
   );
 
@@ -82,7 +93,7 @@ export async function runRemoteUpgrade(input: RemoteCommandInput): Promise<void>
     generatedAt: context.generatedAt,
     organization: context.organization,
     identityCenter: context.identityCenter,
-    deployment: { ...deployment, cliVersion },
+    deployment: { ...deployment, lambdaTimeoutSeconds, cliVersion },
   };
   await writeFile(contextFilePath, `${JSON.stringify(ordered, null, 2)}\n`, "utf8");
 

@@ -12,7 +12,7 @@ await build({
   entryPoints: ["src/lambda/handler.ts"],
   bundle: true,
   platform: "node",
-  target: "node24",
+  target: "node26",
   format: "esm",
   outfile: join(outDir, "handler.mjs"),
   external: ["@aws-sdk/*"],

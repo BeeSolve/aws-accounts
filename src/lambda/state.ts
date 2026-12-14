@@ -12,8 +12,9 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import * as v from "valibot";
 
 import { executeOperation } from "../applyLogic.js";
+import { getErrorName } from "../helpers.js";
 import type { LambdaResponsePayload } from "../lambdaSchemas.js";
-import type { Operation } from "../operations.js";
+import { isDestructiveOperation, type Operation } from "../operations.js";
 import { scanIdentityCenter, scanOrganization } from "../scanLogic.js";
 import type { StateFile } from "../state.js";
 import { createWorkingState, materializeWorkingState, stateSchema } from "../state.js";
@@ -37,6 +38,14 @@ const runtimeDefaults = {
   },
 };
 
+const operationTimeBudgetMarginMs = 60_000;
+const operationTimeBudgetReserveMs =
+  Math.max(
+    runtimeDefaults.createAccount.timeoutInMs,
+    runtimeDefaults.accountAssignment.timeoutInMs,
+    runtimeDefaults.permissionSetProvisioning.timeoutInMs,
+  ) + operationTimeBudgetMarginMs;
+
 const lambdaLogger = {
   log: (...args: Array<unknown>) => console.log(...args),
   info: (...args: Array<unknown>) => console.info(...args),
@@ -55,6 +64,10 @@ export async function scan(props: {
   accountClient: AccountClient;
 }): Promise<LambdaResponse> {
   const identityCenterInstanceArn = process.env.IDENTITY_CENTER_INSTANCE_ARN || undefined;
+  const existing = await readExistingStateForScan({
+    s3Client: props.s3Client,
+    bucket: props.bucket,
+  });
 
   const [organization, identityCenter] = await Promise.all([
     scanOrganization({
@@ -73,13 +86,30 @@ export async function scan(props: {
     generatedAt: new Date().toISOString(),
     organization,
     identityCenter,
+    ...(existing?.state.deployedStackSets != null
+      ? { deployedStackSets: existing.state.deployedStackSets }
+      : {}),
+    ...(existing?.state.pendingStackSetOperations != null
+      ? { pendingStackSetOperations: existing.state.pendingStackSetOperations }
+      : {}),
   };
 
-  await writeStateToS3({
-    s3Client: props.s3Client,
-    bucket: props.bucket,
-    state,
-  });
+  try {
+    await writeStateToS3({
+      s3Client: props.s3Client,
+      bucket: props.bucket,
+      state,
+      ifMatch: existing?.etag,
+    });
+  } catch (error: unknown) {
+    if (isS3PreconditionFailed(error)) {
+      return buildErrorResponse(
+        "concurrencyConflict",
+        "Concurrent state modification detected while scanning. Run scan again.",
+      );
+    }
+    throw error;
+  }
 
   return {
     action: "scan" as const,
@@ -124,11 +154,21 @@ export async function apply(props: {
   bucket: string;
   operations: Array<Operation>;
   allowDestructive: boolean;
+  expectedStateEtag?: string;
+  getRemainingTimeInMillis?: () => number;
   organizationsClient: OrganizationsClient;
   ssoAdminClient: SSOAdminClient;
   identityStoreClient: IdentitystoreClient;
   accountClient: AccountClient;
 }): Promise<LambdaResponse> {
+  const destructiveOperations = props.operations.filter(isDestructiveOperation);
+  if (!props.allowDestructive && destructiveOperations.length > 0) {
+    return buildErrorResponse(
+      "validation",
+      `Refusing to apply ${destructiveOperations.length} destructive operation(s) without allowDestructive: ${destructiveOperations.map((operation) => operation.kind).join(", ")}.`,
+    );
+  }
+
   const stateResult = await loadStateForApply({
     s3Client: props.s3Client,
     bucket: props.bucket,
@@ -137,12 +177,30 @@ export async function apply(props: {
     return stateResult.response;
   }
   const { state: currentState, etag } = stateResult;
+  if (
+    props.expectedStateEtag != null &&
+    normalizeEtag(props.expectedStateEtag) !== normalizeEtag(etag)
+  ) {
+    return buildErrorResponse(
+      "staleState",
+      "The stored state changed after the plan was computed. Run apply again to compute a fresh plan.",
+    );
+  }
 
   let workingState = createWorkingState({ state: currentState });
   let operationsCompleted = 0;
 
   for (let i = 0; i < props.operations.length; i++) {
     const operation = props.operations[i];
+    if (
+      operationsCompleted > 0 &&
+      isTimeBudgetExhausted({ getRemainingTimeInMillis: props.getRemainingTimeInMillis })
+    ) {
+      lambdaLogger.warn(
+        `Stopping after ${operationsCompleted} of ${props.operations.length} operations to stay within the Lambda time limit.`,
+      );
+      break;
+    }
     try {
       workingState = await executeOperation({
         state: workingState,
@@ -207,12 +265,43 @@ export async function apply(props: {
     throw error;
   }
 
+  const operationsRemaining = props.operations.length - operationsCompleted;
   return {
     action: "apply" as const,
     success: true as const,
     operationsCompleted,
+    ...(operationsRemaining > 0 ? { operationsRemaining } : {}),
     state: finalState,
   };
+}
+
+function isTimeBudgetExhausted(props: { getRemainingTimeInMillis?: () => number }): boolean {
+  if (props.getRemainingTimeInMillis == null) {
+    return false;
+  }
+  return props.getRemainingTimeInMillis() < operationTimeBudgetReserveMs;
+}
+
+function normalizeEtag(etag: string): string {
+  return etag.replaceAll('"', "");
+}
+
+async function readExistingStateForScan(props: {
+  s3Client: S3Client;
+  bucket: string;
+}): Promise<{ state: StateFile; etag: string } | undefined> {
+  try {
+    return await readStateFromS3({ s3Client: props.s3Client, bucket: props.bucket });
+  } catch (error: unknown) {
+    if (getErrorName(error) === "NoSuchKey") {
+      return undefined;
+    }
+    lambdaLogger.warn(
+      "Could not read the existing state before scanning; StackSet records cannot be carried over:",
+      error instanceof Error ? error.message : error,
+    );
+    return undefined;
+  }
 }
 
 async function loadStateForApply(props: {

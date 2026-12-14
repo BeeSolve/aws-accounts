@@ -36,8 +36,9 @@ The file contains:
 ### `aws.config.ts`
 
 ```typescript
-import { iam, policies, type AwsConfig } from "./aws.config.types.js";
 import { withSecurityBaseline } from "@beesolve/aws-accounts/security";
+
+import { iam, policies, type AwsConfig } from "./aws.config.types.js";
 
 const { scp, backupPolicy, permissionSet } = policies;
 
@@ -144,7 +145,11 @@ type SecurityBaselineOptions<T extends string, A extends string> = {
     recordAllResourceTypes?: boolean; // default: true
     includeGlobalResources?: boolean; // default: true
     deliveryFrequency?:
-      "One_Hour" | "Three_Hours" | "Six_Hours" | "Twelve_Hours" | "TwentyFour_Hours";
+      | "One_Hour"
+      | "Three_Hours"
+      | "Six_Hours"
+      | "Twelve_Hours"
+      | "TwentyFour_Hours";
   };
   guardDuty?: {
     enabled: boolean;

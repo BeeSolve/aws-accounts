@@ -6,7 +6,7 @@ type LambdaResponse = LambdaResponsePayload;
 export const stateKey = "state.json";
 
 export function buildErrorResponse(
-  kind: "validation" | "concurrencyConflict" | "operationFailed" | "internal",
+  kind: "validation" | "concurrencyConflict" | "staleState" | "operationFailed" | "internal",
   message: string,
   details?: {
     failedOperation?: number;

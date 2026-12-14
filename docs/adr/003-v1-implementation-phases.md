@@ -20,7 +20,7 @@ The v1 CLI was built incrementally across six phases, each adding a layer of fun
 - Flat organization model with parent references (OUs as flat list with `parentId`)
 - Strict validation — unknown fields rejected, entire scan fails if any section fails
 - Deterministic sorting by stable identifiers for diff-friendly output
-- Identity Center instance selection: exactly one auto-selected, multiple requires `--instance-arn`
+- Identity Center instance selection: exactly one auto-selected, multiple requires the `IDENTITY_CENTER_INSTANCE_ARN` environment variable on the Lambda (originally planned as a `--instance-arn` flag, which was never implemented; `bootstrap` now sets the variable)
 
 ### Phase 2: Bootstrap
 

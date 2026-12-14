@@ -430,7 +430,8 @@ Resources have dependencies — delete them in this order:
 6. **Empty and delete state bucket**:
 
    ```bash
-   aws s3 rm s3://beesolve-aws-accounts-state-XXXXX --recursive
+   # The state bucket is versioned: delete all versions and delete markers first.
+   # See docs/uninstall.md, section "Delete the S3 bucket", for the exact commands.
    aws s3 rb s3://beesolve-aws-accounts-state-XXXXX
    ```
 

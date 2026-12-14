@@ -287,3 +287,49 @@ test("invokeLambda maps valid JSON that fails schema validation to validation er
     }
   }
 });
+
+test("invokeLambda maps staleState errors to a typed staleState error", async () => {
+  const client = createMockLambdaClient(async () => ({
+    StatusCode: 200,
+    Payload: encodePayload({
+      success: false,
+      error: { kind: "staleState", message: "State changed after the plan." },
+    }),
+  }));
+
+  const result = await invokeLambda({
+    lambdaClient: client,
+    lambdaArn: "arn:aws:lambda:us-east-1:123456789012:function:test",
+    payload: createScanPayload(),
+  });
+
+  assert.deepEqual(result, {
+    ok: false,
+    error: { kind: "staleState", message: "State changed after the plan." },
+  });
+});
+
+test("apply requests accept an expected state ETag and responses may report remaining operations", async () => {
+  const { lambdaRequestSchema, lambdaResponseSchema } = await import("./lambdaSchemas.js");
+  const v = await import("valibot");
+
+  assert.ok(
+    v.safeParse(lambdaRequestSchema, {
+      action: "apply",
+      operations: [
+        { kind: "createOu", ouName: "Data", parentOuId: "r-root", parentOuName: "root" },
+      ],
+      allowDestructive: false,
+      expectedStateEtag: '"abc"',
+    }).success,
+  );
+  assert.ok(
+    v.safeParse(lambdaResponseSchema, {
+      action: "apply",
+      success: true,
+      operationsCompleted: 1,
+      operationsRemaining: 4,
+      state: createValidScanResponse().state,
+    }).success,
+  );
+});

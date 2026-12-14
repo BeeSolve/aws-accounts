@@ -9,6 +9,7 @@ import {
 import { diffStates } from "../diff.js";
 import { startProgressTimer } from "../helpers.js";
 import { invokeLambda } from "../lambdaClient.js";
+import { isDestructiveOperation } from "../operations.js";
 import { writeStateCache } from "../remoteStateCache.js";
 import { applyReservedOuDeletionGuard } from "../reservedOuDeletion.js";
 import type { RemoteCommandInput } from "./remote.js";
@@ -22,8 +23,8 @@ import {
   displayPlan,
   executeStackSetOperations,
   fetchCurrentState,
+  fetchRemoteState,
   formatLambdaError,
-  isDestructiveOperation,
   readDeploymentFromContext,
   warnIfRemotePoliciesNotInConfig,
 } from "./remote.js";
@@ -92,10 +93,12 @@ export async function runRemotePlan(input: RemoteCommandInput): Promise<void> {
 
 export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
   const deployment = await readDeploymentFromContext();
-  let currentState = await fetchCurrentState({
+  const fetched = await fetchRemoteState({
     input,
     deployment,
+    lambdaClient: input.lambdaClient,
   });
+  let currentState = fetched.state;
 
   await checkPendingStackSetOperations({
     state: currentState,
@@ -195,6 +198,7 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
           action: "apply",
           operations: plan.operations,
           allowDestructive: input.flags.allowDestructive,
+          expectedStateEtag: fetched.etag,
         },
       });
       stopProgress();
@@ -203,6 +207,11 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
         const error = result.error;
         if (error.kind === "concurrencyConflict") {
           input.logger.log("Another apply is in progress. Retry later.");
+          return;
+        }
+        if (error.kind === "staleState") {
+          input.logger.log(`${error.message}`);
+          input.logger.log("Nothing was applied. Run 'apply' again to review a fresh plan.");
           return;
         }
         if (error.kind === "operationFailed") {
@@ -223,6 +232,11 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
       }
 
       input.logger.log(`Applied ${response.operationsCompleted} operation(s).`);
+      if (response.operationsRemaining != null && response.operationsRemaining > 0) {
+        input.logger.log(
+          `Stopped early to stay within the Lambda time limit: ${response.operationsRemaining} operation(s) remain. Run 'apply' again to continue.`,
+        );
+      }
       await writeStateCache(cachePath, response.state);
       currentState = response.state;
 
@@ -233,6 +247,10 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
         typesPath: typesFilePath,
         logger: input.logger,
       });
+
+      if (response.operationsRemaining != null && response.operationsRemaining > 0) {
+        return;
+      }
     }
 
     if (stackSetOperations != null && stackSetOperations.length > 0) {

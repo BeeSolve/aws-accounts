@@ -28,7 +28,12 @@ import { toPreconditionError } from "../error.js";
 import { assertUnreachable, delay, startProgressTimer } from "../helpers.js";
 import { invokeLambda } from "../lambdaClient.js";
 import type { Logger } from "../logger.js";
-import type { Operation, Plan, StackSetOperation } from "../operations.js";
+import {
+  isDestructiveOperation,
+  type Operation,
+  type Plan,
+  type StackSetOperation,
+} from "../operations.js";
 import { isCacheFresh, readStateCache, writeStateCache } from "../remoteStateCache.js";
 import { validateState, type StateFile } from "../state.js";
 import { getStandardTags } from "../tags.js";
@@ -64,6 +69,16 @@ export const cachePath = ".remote-state-cache.json";
 export const lambdaRoleName = "beesolve-aws-accounts-lambda-role";
 export const lambdaFunctionName = "beesolve-aws-accounts";
 export const lambdaLogGroupName = `/aws/lambda/${lambdaFunctionName}`;
+export const lambdaRuntime = "nodejs26.x";
+export const defaultLambdaTimeoutSeconds = 1800;
+const legacyLambdaTimeoutSeconds = 300;
+
+export function resolveLambdaTimeoutSeconds(props: { configured: number | undefined }): number {
+  if (props.configured == null || props.configured === legacyLambdaTimeoutSeconds) {
+    return defaultLambdaTimeoutSeconds;
+  }
+  return props.configured;
+}
 
 export { runRemoteBootstrap } from "./remoteBootstrap.js";
 export { runRemoteDrift } from "./remoteDrift.js";
@@ -107,19 +122,31 @@ export async function fetchCurrentState(props: {
     }
   }
 
-  props.input.logger.log("Fetching remote state...");
   const clientConfig = buildAwsClientConfig({
     profile: props.input.profile ?? (props.deployment.profile || undefined),
     region: props.input.region ?? (props.deployment.region || undefined),
   });
-  const lambdaClient = new LambdaClient(clientConfig);
+  const fetched = await fetchRemoteState({
+    input: props.input,
+    deployment: props.deployment,
+    lambdaClient: new LambdaClient(clientConfig),
+  });
+  return fetched.state;
+}
+
+export async function fetchRemoteState(props: {
+  input: RemoteCommandInput;
+  deployment: Deployment;
+  lambdaClient: LambdaClient;
+}): Promise<{ state: StateFile; etag: string | undefined }> {
+  props.input.logger.log("Fetching remote state...");
 
   const stopFetchProgress = startProgressTimer((elapsed) => {
     props.input.logger.log(`Still fetching... (${elapsed}s)`);
   });
 
   const result = await invokeLambda({
-    lambdaClient,
+    lambdaClient: props.lambdaClient,
     lambdaArn: props.deployment.lambdaArn,
     payload: { action: "getStateUrl" },
   });
@@ -144,6 +171,7 @@ export async function fetchCurrentState(props: {
     );
   }
 
+  const etag = stateResponse.headers.get("etag") ?? undefined;
   const stateJson = await stateResponse.json();
   const state = validateState(stateJson);
 
@@ -151,7 +179,7 @@ export async function fetchCurrentState(props: {
   props.input.logger.log("State cache updated.");
   await syncGraveyardOuIdInContext({ state });
 
-  return state;
+  return { state, etag };
 }
 
 export async function syncGraveyardOuIdInContext(props: { state: StateFile }): Promise<void> {
@@ -210,20 +238,6 @@ export function displayPlan(props: {
       "These changes require manual action in the AWS Console and will not be applied automatically.",
     );
   }
-}
-
-export function isDestructiveOperation(operation: Operation): boolean {
-  return (
-    operation.kind === "deleteOu" ||
-    operation.kind === "removeAccount" ||
-    operation.kind === "deleteIdcUser" ||
-    operation.kind === "deleteIdcGroup" ||
-    operation.kind === "deleteIdcPermissionSet" ||
-    operation.kind === "deleteIdcPermissionSetPermissionsBoundary" ||
-    operation.kind === "detachOrgPolicy" ||
-    operation.kind === "deleteOrgPolicy" ||
-    operation.kind === "deregisterDelegatedAdministrator"
-  );
 }
 
 function formatOperationLine(operation: Operation): string {
@@ -375,6 +389,9 @@ export function formatLambdaError(error: { kind: string; [key: string]: unknown 
   }
   if (error.kind === "concurrencyConflict") {
     return `Lambda concurrency conflict: ${String(error.message)}`;
+  }
+  if (error.kind === "staleState") {
+    return `Lambda state changed: ${String(error.message)}`;
   }
   if (error.kind === "operationFailed") {
     return `Lambda operation failed: ${String(error.error)}`;

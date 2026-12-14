@@ -18,6 +18,7 @@ const applyRequestSchema = v.strictObject({
   action: v.literal("apply"),
   operations: v.pipe(v.array(operationSchema), v.minLength(1)),
   allowDestructive: v.boolean(),
+  expectedStateEtag: v.optional(v.string()),
 });
 
 const getUploadUrlRequestSchema = v.strictObject({
@@ -138,13 +139,20 @@ const applySuccessResponseSchema = v.strictObject({
   action: v.literal("apply"),
   success: v.literal(true),
   operationsCompleted: v.number(),
+  operationsRemaining: v.optional(v.number()),
   state: stateSchema,
 });
 
 const errorResponseSchema = v.strictObject({
   success: v.literal(false),
   error: v.strictObject({
-    kind: v.picklist(["validation", "concurrencyConflict", "operationFailed", "internal"]),
+    kind: v.picklist([
+      "validation",
+      "concurrencyConflict",
+      "staleState",
+      "operationFailed",
+      "internal",
+    ]),
     message: v.string(),
     details: v.optional(
       v.strictObject({

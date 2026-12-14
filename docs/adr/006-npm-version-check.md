@@ -123,3 +123,19 @@ Import `checkForNewVersionIfNeeded` from `./awsConfig.js`. The call fires on eve
 - `aws.context.json` gains one new optional field; existing files are unchanged on read.
 - The timestamp write modifies `aws.context.json` outside the normal `init`/`upgrade` flow, but only touches a single additive field via a spread.
 - No change to CI, tests, or the Lambda — this is CLI-only.
+
+## Update (1.10.0)
+
+The original design stored `versionCheckLastRunAt` in `aws.context.json` and called the registry without a timeout. Three problems showed up in review:
+
+- The context file is committed, so the timestamp produced a diff once a day.
+- The request had no timeout, so an offline machine could hang the CLI on start. A failed check also did not update the timestamp, so every command retried.
+- `latest !== current` printed an upgrade notice when the local version was newer.
+
+The check now lives in `src/versionCheck.ts`:
+
+- The timestamp is stored per user in `~/.cache/aws-accounts/version-check.json` (`$XDG_CACHE_HOME` is honored). The attempt time is recorded before the request, so offline machines retry once per 24 hours.
+- The request uses a 3 second `AbortSignal` timeout.
+- A notice appears only when the registry version is newer by semver comparison.
+- `AWS_ACCOUNTS_DISABLE_VERSION_CHECK=1` or `NO_UPDATE_NOTIFIER=1` turns the check off.
+- `versionCheckLastRunAt` stays in the context schema as an ignored, deprecated field so existing files still validate.

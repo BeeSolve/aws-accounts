@@ -25,6 +25,7 @@ export {
 export type LambdaInvokeError =
   | { kind: "validation"; details: string }
   | { kind: "concurrencyConflict"; message: string }
+  | { kind: "staleState"; message: string }
   | {
       kind: "operationFailed";
       failedOperation: number;
@@ -159,6 +160,15 @@ export async function invokeLambda(props: InvokeLambdaProps): Promise<LambdaInvo
         ok: false,
         error: {
           kind: "concurrencyConflict",
+          message: response.error.message,
+        },
+      };
+    }
+    if (errorKind === "staleState") {
+      return {
+        ok: false,
+        error: {
+          kind: "staleState",
           message: response.error.message,
         },
       };

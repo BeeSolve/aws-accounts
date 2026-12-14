@@ -14,7 +14,7 @@ Substitute these into the generic skill's placeholders:
 - **Package:** `@beesolve/aws-accounts` (npm name == scope). Single published package; docs live at the repo ROOT.
 - **Shape:** BOTH a CLI (`bin` `aws-accounts` -> `bin/cli.js`) AND a library with subpath exports `./security` and `./scpCollection`.
 - **Repo URL / branch:** `https://github.com/BeeSolve/aws-accounts`, branch `main`. Mind the org casing: `BeeSolve`.
-- **Package manager:** npm (volta pins node/npm).
+- **Package manager:** npm. mise pins the development Node.js version (`mise.toml`); the package supports Node.js 24+ (`engines`).
 - **Install command:**
   - CLI usage: `npm install -g @beesolve/aws-accounts` or `npx @beesolve/aws-accounts`.
   - Library usage: `npm install @beesolve/aws-accounts`.

@@ -1,10 +1,5 @@
 # Todo
 
-## Done (can be removed)
-
-- [x] Lambda function memory and timeout configurable through `aws.context.json` — defaults are 1024MiB and 5m, written to deployment config on bootstrap. See `deploymentSchema` fields `lambdaMemoryMb`, `lambdaTimeoutSeconds`.
-- [x] Bootstrap onboarding for fresh AWS accounts — auto-creates Organization, guides Identity Center setup via Console, handles Lambda concurrency quota gracefully on new accounts. See `.kiro/plans/playground-and-onboarding.md`.
-
 ## In Progress (has plan)
 
 - [ ] Root access management + password policy — see `.kiro/plans/root-access-password-policy.md`
@@ -15,17 +10,12 @@
 
 ## Backlog
 
-- [ ] Replace manual credential validation with Valibot schema parsing (handler.ts:527):
-  ```ts
-  // Before:
-  if (!credentials?.AccessKeyId || !credentials.SecretAccessKey || !credentials.SessionToken) {
-    throw new Error(`Failed to assume role in account ${props.targetAccountId}`);
-  }
-  // After: v.parse(assumedCredentialsSchema, assumeResult.Credentials)
-  ```
-- [ ] Split `remote.ts` into subcommand files (76KB+) — see `.kiro/plans/code-review-findings.md`
-- [ ] Unify Lambda request/response schemas in shared module
-- [ ] Add Biome config and lint step to CI
-- [ ] Add exponential backoff for transient AWS errors
 - [ ] `destroy` command — see `.kiro/plans/resource-cleanup-destroy.md`
 - [ ] Integration tests for security baseline — Task 11 in `.kiro/plans/security-baseline-checklist.md`
+- [ ] Decide whether `deleteAlternateContact` is destructive. `formatOperationLine` prints `[destructive]` but `isDestructiveOperation` (`src/operations.ts`) does not include it, so neither the CLI nor the Lambda gate it.
+- [ ] Make `partialState` optional in the `operationFailed` response. `buildEmptyStateForError` in `src/lambdaClient.ts` invents a state (`organizationId: "o-test123"`) when the Lambda sends none, and the CLI would write it to the cache.
+- [ ] Verify `updateExistingStackSet` in `src/lambda/stackSets.ts`: it calls `CreateStackInstances` for updates and treats `StackInstanceNotFoundException` as "instances already exist". Check this against real CloudFormation behavior.
+- [ ] Make `dist-lambda/lambda.zip` reproducible (`scripts/buildLambda.ts` stamps the current time into the zip), then `upgrade` can skip an unchanged function.
+- [ ] Split `src/awsConfig.ts` by responsibility (config loading, code generation, context file). The version check already moved to `src/versionCheck.ts`.
+- [ ] Narrow the Lambda role where the API allows it (`cloudformation:*` StackSet actions use `Resource: "*"`).
+- [ ] Fix the two oxlint warnings in `src/awsConfig.test.ts` (`void typesPath`, redundant type assertion) that appeared with oxlint 1.98.

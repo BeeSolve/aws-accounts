@@ -391,3 +391,17 @@ export type Operation = v.InferOutput<typeof operationSchema>;
 export type UnsupportedDiff = v.InferOutput<typeof unsupportedDiffSchema>;
 export type Plan = v.InferOutput<typeof planSchema>;
 export type StackSetOperation = v.InferOutput<typeof stackSetOperationSchema>;
+
+export function isDestructiveOperation(operation: Operation): boolean {
+  return (
+    operation.kind === "deleteOu" ||
+    operation.kind === "removeAccount" ||
+    operation.kind === "deleteIdcUser" ||
+    operation.kind === "deleteIdcGroup" ||
+    operation.kind === "deleteIdcPermissionSet" ||
+    operation.kind === "deleteIdcPermissionSetPermissionsBoundary" ||
+    operation.kind === "detachOrgPolicy" ||
+    operation.kind === "deleteOrgPolicy" ||
+    operation.kind === "deregisterDelegatedAdministrator"
+  );
+}

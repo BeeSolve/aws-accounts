@@ -34,7 +34,7 @@ import {
   ListPermissionSetsCommand,
 } from "@aws-sdk/client-sso-admin";
 
-import { getErrorName } from "./helpers.js";
+import { getErrorName, mapWithConcurrency } from "./helpers.js";
 import {
   createAccessRoleName,
   type AccessControlAttributeState,
@@ -45,6 +45,9 @@ import {
   type OrgPolicyState,
   type StateFile,
 } from "./state.js";
+
+const scanConcurrency = 5;
+const permissionSetDetailConcurrency = 2;
 
 export async function scanOrganization(props: {
   organizationsClient: OrganizationsClient;
@@ -58,6 +61,7 @@ export async function scanOrganization(props: {
   if (root?.Id == null) {
     throw new Error("No organization root found.");
   }
+  const rootId = root.Id;
   const managementAccountId = orgResponse.Organization?.MasterAccountId;
 
   const organizationId = orgResponse.Organization?.Id;
@@ -76,50 +80,51 @@ export async function scanOrganization(props: {
     const response = await props.organizationsClient.send(
       new ListAccountsCommand({ NextToken: nextToken }),
     );
-    for (const account of response.Accounts ?? []) {
-      if (
-        account.Id == null ||
-        account.Arn == null ||
-        account.Name == null ||
-        account.Email == null ||
-        account.State == null
-      ) {
-        continue;
+    const scannedAccounts = await mapWithConcurrency({
+      items: response.Accounts ?? [],
+      concurrency: scanConcurrency,
+      mapper: async (account) => {
+        if (
+          account.Id == null ||
+          account.Arn == null ||
+          account.Name == null ||
+          account.Email == null ||
+          account.State == null
+        ) {
+          return undefined;
+        }
+        const [parents, tagsResponse, alternateContacts] = await Promise.all([
+          props.organizationsClient.send(new ListParentsCommand({ ChildId: account.Id })),
+          props.organizationsClient.send(
+            new ListTagsForResourceCommand({ ResourceId: account.Id }),
+          ),
+          scanAlternateContacts({
+            accountClient: props.accountClient,
+            accountId: account.Id,
+            isManagementAccount: account.Id === managementAccountId,
+          }),
+        ]);
+        return {
+          id: account.Id,
+          arn: account.Arn,
+          name: account.Name,
+          email: account.Email,
+          state: account.State,
+          parentId: parents.Parents?.[0]?.Id ?? rootId,
+          tags: (tagsResponse.Tags ?? []).flatMap((tag) => {
+            if (tag.Key == null) {
+              return [];
+            }
+            return [{ key: tag.Key, value: tag.Value ?? "" }];
+          }),
+          alternateContacts: alternateContacts.length > 0 ? alternateContacts : undefined,
+        };
+      },
+    });
+    for (const scannedAccount of scannedAccounts) {
+      if (scannedAccount != null) {
+        accounts.push(scannedAccount);
       }
-      const parents = await props.organizationsClient.send(
-        new ListParentsCommand({ ChildId: account.Id }),
-      );
-      const parentId = parents.Parents?.[0]?.Id ?? root.Id;
-      const tagsResponse = await props.organizationsClient.send(
-        new ListTagsForResourceCommand({
-          ResourceId: account.Id,
-        }),
-      );
-      const alternateContacts = await scanAlternateContacts({
-        accountClient: props.accountClient,
-        accountId: account.Id,
-        isManagementAccount: account.Id === managementAccountId,
-      });
-      accounts.push({
-        id: account.Id,
-        arn: account.Arn,
-        name: account.Name,
-        email: account.Email,
-        state: account.State,
-        parentId,
-        tags: (tagsResponse.Tags ?? []).flatMap((tag) => {
-          if (tag.Key == null) {
-            return [];
-          }
-          return [
-            {
-              key: tag.Key,
-              value: tag.Value ?? "",
-            },
-          ];
-        }),
-        alternateContacts: alternateContacts.length > 0 ? alternateContacts : undefined,
-      });
     }
     nextToken = response.NextToken;
   } while (nextToken != null);
@@ -163,26 +168,31 @@ async function scanDelegatedAdministrators(props: {
     nextToken = response.NextToken;
   } while (nextToken != null);
 
-  const results: Array<DelegatedAdministratorState> = [];
-  for (const accountId of accountIds) {
-    let servicesNextToken: string | undefined;
-    do {
-      const response = await props.organizationsClient.send(
-        new ListDelegatedServicesForAccountCommand({
-          AccountId: accountId,
-          NextToken: servicesNextToken,
-        }),
-      );
-      for (const service of response.DelegatedServices ?? []) {
-        if (service.ServicePrincipal == null) {
-          continue;
+  const perAccount = await mapWithConcurrency({
+    items: accountIds,
+    concurrency: scanConcurrency,
+    mapper: async (accountId) => {
+      const found = new Array<DelegatedAdministratorState>();
+      let servicesNextToken: string | undefined;
+      do {
+        const response = await props.organizationsClient.send(
+          new ListDelegatedServicesForAccountCommand({
+            AccountId: accountId,
+            NextToken: servicesNextToken,
+          }),
+        );
+        for (const service of response.DelegatedServices ?? []) {
+          if (service.ServicePrincipal == null) {
+            continue;
+          }
+          found.push({ accountId, servicePrincipal: service.ServicePrincipal });
         }
-        results.push({ accountId, servicePrincipal: service.ServicePrincipal });
-      }
-      servicesNextToken = response.NextToken;
-    } while (servicesNextToken != null);
-  }
-  return results;
+        servicesNextToken = response.NextToken;
+      } while (servicesNextToken != null);
+      return found;
+    },
+  });
+  return perAccount.flat();
 }
 
 const orgPolicyTypes = [
@@ -218,59 +228,69 @@ async function scanOrganizationPolicies(props: {
       nextToken = response.NextToken;
     } while (nextToken != null);
 
-    for (const policyId of policyIds) {
-      const describeResponse = await props.organizationsClient.send(
-        new DescribePolicyCommand({ PolicyId: policyId }),
-      );
-      const policy = describeResponse.Policy;
-      if (
-        policy?.PolicySummary?.Id == null ||
-        policy.PolicySummary.Arn == null ||
-        policy.PolicySummary.Name == null
-      ) {
-        continue;
-      }
-      const content = policy.Content;
-      if (content == null || content.length === 0) {
-        continue;
-      }
-      policies.push({
-        id: policy.PolicySummary.Id,
-        arn: policy.PolicySummary.Arn,
-        name: policy.PolicySummary.Name,
-        description: policy.PolicySummary.Description ?? "",
-        type: policyType,
-        content,
-      });
-
-      let targetsNextToken: string | undefined;
-      do {
-        const targetsResponse = await props.organizationsClient.send(
-          new ListTargetsForPolicyCommand({
-            PolicyId: policyId,
-            NextToken: targetsNextToken,
-          }),
+    const scannedPolicies = await mapWithConcurrency({
+      items: policyIds,
+      concurrency: scanConcurrency,
+      mapper: async (policyId) => {
+        const describeResponse = await props.organizationsClient.send(
+          new DescribePolicyCommand({ PolicyId: policyId }),
         );
-        for (const target of targetsResponse.Targets ?? []) {
-          if (target.TargetId == null || target.Type == null) {
-            continue;
-          }
-          const targetType = target.Type;
-          if (
-            targetType !== "ROOT" &&
-            targetType !== "ORGANIZATIONAL_UNIT" &&
-            targetType !== "ACCOUNT"
-          ) {
-            continue;
-          }
-          policyAttachments.push({
-            policyId,
-            targetId: target.TargetId,
-            targetType,
-          });
+        const policy = describeResponse.Policy;
+        if (
+          policy?.PolicySummary?.Id == null ||
+          policy.PolicySummary.Arn == null ||
+          policy.PolicySummary.Name == null
+        ) {
+          return undefined;
         }
-        targetsNextToken = targetsResponse.NextToken;
-      } while (targetsNextToken != null);
+        const content = policy.Content;
+        if (content == null || content.length === 0) {
+          return undefined;
+        }
+        const attachments = new Array<OrgPolicyAttachmentState>();
+        let targetsNextToken: string | undefined;
+        do {
+          const targetsResponse = await props.organizationsClient.send(
+            new ListTargetsForPolicyCommand({
+              PolicyId: policyId,
+              NextToken: targetsNextToken,
+            }),
+          );
+          for (const target of targetsResponse.Targets ?? []) {
+            if (target.TargetId == null || target.Type == null) {
+              continue;
+            }
+            const targetType = target.Type;
+            if (
+              targetType !== "ROOT" &&
+              targetType !== "ORGANIZATIONAL_UNIT" &&
+              targetType !== "ACCOUNT"
+            ) {
+              continue;
+            }
+            attachments.push({ policyId, targetId: target.TargetId, targetType });
+          }
+          targetsNextToken = targetsResponse.NextToken;
+        } while (targetsNextToken != null);
+        return {
+          policy: {
+            id: policy.PolicySummary.Id,
+            arn: policy.PolicySummary.Arn,
+            name: policy.PolicySummary.Name,
+            description: policy.PolicySummary.Description ?? "",
+            type: policyType,
+            content,
+          },
+          attachments,
+        };
+      },
+    });
+    for (const scanned of scannedPolicies) {
+      if (scanned == null) {
+        continue;
+      }
+      policies.push(scanned.policy);
+      policyAttachments.push(...scanned.attachments);
     }
   }
 
@@ -413,7 +433,7 @@ function selectIdentityCenterInstance(props: {
     );
     if (selected?.InstanceArn == null || selected.IdentityStoreId == null) {
       throw new Error(
-        `Identity Center instance not found for --instance-arn: ${props.requestedInstanceArn}`,
+        `Identity Center instance not found for IDENTITY_CENTER_INSTANCE_ARN: ${props.requestedInstanceArn}`,
       );
     }
     return {
@@ -428,7 +448,7 @@ function selectIdentityCenterInstance(props: {
       .filter((value): value is string => value != null)
       .join(", ");
     throw new Error(
-      `Multiple IAM Identity Center instances found. Re-run scan with --instance-arn. Available: ${knownArns}`,
+      `Multiple IAM Identity Center instances found. Set the IDENTITY_CENTER_INSTANCE_ARN environment variable on the Lambda function (bootstrap sets it from aws.context.json) to pick one. Available: ${knownArns}`,
     );
   }
 
@@ -506,35 +526,41 @@ async function listGroupMemberships(props: {
   identityStoreId: string;
   groups: StateFile["identityCenter"]["groups"];
 }): Promise<StateFile["identityCenter"]["groupMemberships"]> {
-  const groupMemberships: StateFile["identityCenter"]["groupMemberships"] = [];
-  for (const group of props.groups) {
-    let nextToken: string | undefined;
-    do {
-      const response = await props.identityStoreClient.send(
-        new ListGroupMembershipsCommand({
-          IdentityStoreId: props.identityStoreId,
-          GroupId: group.groupId,
-          NextToken: nextToken,
-        }),
-      );
-      for (const groupMembership of response.GroupMemberships ?? []) {
-        const userId = groupMembership.MemberId?.UserId;
-        if (
-          groupMembership.MembershipId == null ||
-          groupMembership.GroupId == null ||
-          userId == null
-        ) {
-          continue;
+  const perGroup = await mapWithConcurrency({
+    items: props.groups,
+    concurrency: scanConcurrency,
+    mapper: async (group) => {
+      const memberships: StateFile["identityCenter"]["groupMemberships"] = [];
+      let nextToken: string | undefined;
+      do {
+        const response = await props.identityStoreClient.send(
+          new ListGroupMembershipsCommand({
+            IdentityStoreId: props.identityStoreId,
+            GroupId: group.groupId,
+            NextToken: nextToken,
+          }),
+        );
+        for (const groupMembership of response.GroupMemberships ?? []) {
+          const userId = groupMembership.MemberId?.UserId;
+          if (
+            groupMembership.MembershipId == null ||
+            groupMembership.GroupId == null ||
+            userId == null
+          ) {
+            continue;
+          }
+          memberships.push({
+            membershipId: groupMembership.MembershipId,
+            groupId: groupMembership.GroupId,
+            userId,
+          });
         }
-        groupMemberships.push({
-          membershipId: groupMembership.MembershipId,
-          groupId: groupMembership.GroupId,
-          userId,
-        });
-      }
-      nextToken = response.NextToken;
-    } while (nextToken != null);
-  }
+        nextToken = response.NextToken;
+      } while (nextToken != null);
+      return memberships;
+    },
+  });
+  const groupMemberships = perGroup.flat();
   return groupMemberships;
 }
 
@@ -567,18 +593,21 @@ async function listPermissionSets(props: {
     nextToken = response.NextToken;
   } while (nextToken != null);
 
-  const describeResponses = await Promise.all(
-    permissionSetArns.map((permissionSetArn) =>
+  const describeResponses = await mapWithConcurrency({
+    items: permissionSetArns,
+    concurrency: scanConcurrency,
+    mapper: (permissionSetArn) =>
       props.ssoAdminClient.send(
         new DescribePermissionSetCommand({
           InstanceArn: props.instanceArn,
           PermissionSetArn: permissionSetArn,
         }),
       ),
-    ),
-  );
-  const permissionSets = await Promise.all(
-    describeResponses.map(async (response) => {
+  });
+  const permissionSets = await mapWithConcurrency({
+    items: describeResponses,
+    concurrency: permissionSetDetailConcurrency,
+    mapper: async (response) => {
       const permissionSet = response.PermissionSet;
       if (permissionSet?.PermissionSetArn == null || permissionSet.Name == null) {
         return undefined;
@@ -616,8 +645,8 @@ async function listPermissionSets(props: {
         customerManagedPolicies,
         permissionsBoundary,
       };
-    }),
-  );
+    },
+  });
   return permissionSets.filter(
     (permissionSet): permissionSet is StateFile["identityCenter"]["permissionSets"][number] =>
       permissionSet != null,
@@ -738,21 +767,36 @@ async function listAccountAssignments(props: {
   instanceArn: string;
   permissionSets: StateFile["identityCenter"]["permissionSets"];
 }): Promise<Array<AccountAssignmentState>> {
-  const assignments: Array<AccountAssignmentState> = [];
-  for (const permissionSet of props.permissionSets) {
-    const accountIds = await listAccountsForPermissionSet({
-      ssoAdminClient: props.ssoAdminClient,
-      instanceArn: props.instanceArn,
+  const accountIdsPerPermissionSet = await mapWithConcurrency({
+    items: props.permissionSets,
+    concurrency: scanConcurrency,
+    mapper: async (permissionSet) => ({
       permissionSetArn: permissionSet.permissionSetArn,
-    });
-    for (const accountId of accountIds) {
+      accountIds: await listAccountsForPermissionSet({
+        ssoAdminClient: props.ssoAdminClient,
+        instanceArn: props.instanceArn,
+        permissionSetArn: permissionSet.permissionSetArn,
+      }),
+    }),
+  });
+  const pairs = accountIdsPerPermissionSet.flatMap((entry) =>
+    entry.accountIds.map((accountId) => ({
+      permissionSetArn: entry.permissionSetArn,
+      accountId,
+    })),
+  );
+  const perPair = await mapWithConcurrency({
+    items: pairs,
+    concurrency: scanConcurrency,
+    mapper: async (pair) => {
+      const found = new Array<AccountAssignmentState>();
       let nextToken: string | undefined;
       do {
         const response = await props.ssoAdminClient.send(
           new ListAccountAssignmentsCommand({
             InstanceArn: props.instanceArn,
-            AccountId: accountId,
-            PermissionSetArn: permissionSet.permissionSetArn,
+            AccountId: pair.accountId,
+            PermissionSetArn: pair.permissionSetArn,
             NextToken: nextToken,
           }),
         );
@@ -765,7 +809,7 @@ async function listAccountAssignments(props: {
           ) {
             continue;
           }
-          assignments.push({
+          found.push({
             accountId: assignment.AccountId,
             permissionSetArn: assignment.PermissionSetArn,
             principalId: assignment.PrincipalId,
@@ -774,9 +818,10 @@ async function listAccountAssignments(props: {
         }
         nextToken = response.NextToken;
       } while (nextToken != null);
-    }
-  }
-  return assignments;
+      return found;
+    },
+  });
+  return perPair.flat();
 }
 
 async function listAccountsForPermissionSet(props: {
