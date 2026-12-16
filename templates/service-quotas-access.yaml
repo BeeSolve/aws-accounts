@@ -29,3 +29,10 @@ Resources:
                   - "servicequotas:RequestServiceQuotaIncrease"
                   - "servicequotas:ListRequestedServiceQuotaChangeHistoryByQuota"
                 Resource: "*"
+              - Sid: ServiceQuotasServiceLinkedRole
+                Effect: Allow
+                Action: "iam:CreateServiceLinkedRole"
+                Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/aws-service-role/servicequotas.amazonaws.com/*"
+                Condition:
+                  StringEquals:
+                    "iam:AWSServiceName": "servicequotas.amazonaws.com"

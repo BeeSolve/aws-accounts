@@ -239,8 +239,9 @@ async function processQuota(props: {
     quotaCode: props.quota.quotaCode,
     desiredValue: props.quota.desiredValue,
   };
+  let currentValue: number | undefined;
   try {
-    const currentValue = await readQuotaValue({
+    currentValue = await readQuotaValue({
       client: props.client,
       serviceCode: props.quota.serviceCode,
       quotaCode: props.quota.quotaCode,
@@ -271,7 +272,12 @@ async function processQuota(props: {
   } catch (error: unknown) {
     const name = getErrorName(error) ?? "Error";
     const detail = error instanceof Error ? error.message : "unknown error";
-    return { ...base, outcome: "failed", message: `${name}: ${detail}` };
+    return {
+      ...base,
+      ...(currentValue != null && { currentValue }),
+      outcome: "failed",
+      message: `${name}: ${detail}`,
+    };
   }
 }
 

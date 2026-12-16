@@ -325,6 +325,7 @@ test("requestServiceQuotaIncreases reports a rejected request without stopping",
   assert.ok("outcomes" in response);
   assert.equal(response.outcomes.length, 2);
   assert.ok(response.outcomes.every((outcome) => outcome.outcome === "failed"));
+  assert.ok(response.outcomes.every((outcome) => outcome.currentValue === 10));
 });
 
 test("requestServiceQuotaIncreases rejects an unknown account", async () => {

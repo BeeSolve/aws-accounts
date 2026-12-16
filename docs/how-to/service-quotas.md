@@ -62,6 +62,7 @@ For each active account, region and quota the command reads the current value an
 
 ## Common Mistakes
 
+- Accounts set up with 1.12.0 or older fail with `DependencyAccessDeniedException: Service-linked role creation access denied`, because their `BeesolveServiceQuotasRole` cannot create the Service Quotas service-linked role. Run `apply --redeploy-stacksets` once to update the role, wait for the StackSet to finish, then run `quotas request` again.
 - Running `quotas request` before `apply` has deployed the StackSet: every member account fails with "Cannot assume BeesolveServiceQuotasRole".
 - Expecting an instant result: AWS can approve automatically, open a Support case, or deny. Very new accounts often have increases denied until they have usage history.
 - Using a quota code or name that is not in the installed catalog: the config does not type-check, and `withServiceQuotas` throws when it is loaded. For a new quota, run `npm update @beesolve/service-quotas-ts`. For a renamed one, pick the new name or switch to `quotaCode`.
