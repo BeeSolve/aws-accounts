@@ -16,6 +16,7 @@
 | [New Organization](./docs/how-to/new-organization.md)           | Start from a fresh account: create the Organization, enable Identity Center, bootstrap |
 | [Existing Organization](./docs/how-to/existing-organization.md) | Adopt an existing Organization and Identity Center, handle resources created by hand   |
 | [SCP Collection](./docs/how-to/scp-collection.md)               | Compose Service Control Policies programmatically via `./scpCollection`                |
+| [Service Quotas](./docs/how-to/service-quotas.md)               | Raise Lambda and other quotas for new accounts and existing accounts                   |
 
 ## Working Examples
 

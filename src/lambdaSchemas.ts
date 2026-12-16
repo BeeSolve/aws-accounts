@@ -1,10 +1,9 @@
 import * as v from "valibot";
 
-import { operationSchema } from "./operations.js";
+import { operationSchema, stackSetNames } from "./operations.js";
 import { stateSchema } from "./state.js";
 
-const validStackSetNames = ["security-setup", "config-recorder", "guardduty-member"] as const;
-const stackSetNameSchema = v.picklist(validStackSetNames);
+const stackSetNameSchema = v.picklist(stackSetNames);
 
 const scanRequestSchema = v.strictObject({
   action: v.literal("scan"),
@@ -96,6 +95,30 @@ const createOrgTrailRequestSchema = v.strictObject({
   region: v.string(),
 });
 
+const quotaTargetSchema = v.strictObject({
+  serviceCode: v.string(),
+  quotaCode: v.string(),
+  desiredValue: v.number(),
+  regions: v.array(v.string()),
+});
+
+const getServiceQuotaTemplateRequestSchema = v.strictObject({
+  action: v.literal("getServiceQuotaTemplate"),
+  regions: v.array(v.string()),
+});
+
+const applyServiceQuotaTemplateRequestSchema = v.strictObject({
+  action: v.literal("applyServiceQuotaTemplate"),
+  quotas: v.array(quotaTargetSchema),
+});
+
+const requestServiceQuotaIncreasesRequestSchema = v.strictObject({
+  action: v.literal("requestServiceQuotaIncreases"),
+  quotas: v.array(quotaTargetSchema),
+  accounts: v.array(v.string()),
+  dryRun: v.boolean(),
+});
+
 export const lambdaRequestSchema = v.variant("action", [
   scanRequestSchema,
   getStateUrlRequestSchema,
@@ -108,6 +131,9 @@ export const lambdaRequestSchema = v.variant("action", [
   checkPendingStackSetsRequestSchema,
   createCloudTrailBucketRequestSchema,
   createOrgTrailRequestSchema,
+  getServiceQuotaTemplateRequestSchema,
+  applyServiceQuotaTemplateRequestSchema,
+  requestServiceQuotaIncreasesRequestSchema,
 ]);
 
 export type LambdaRequestPayload = v.InferOutput<typeof lambdaRequestSchema>;
@@ -222,6 +248,42 @@ const createOrgTrailResponseSchema = v.strictObject({
   created: v.boolean(),
 });
 
+const getServiceQuotaTemplateResponseSchema = v.strictObject({
+  action: v.literal("getServiceQuotaTemplate"),
+  success: v.literal(true),
+  associations: v.array(v.strictObject({ region: v.string(), associated: v.boolean() })),
+  entries: v.array(
+    v.strictObject({
+      region: v.string(),
+      serviceCode: v.string(),
+      quotaCode: v.string(),
+      desiredValue: v.number(),
+    }),
+  ),
+});
+
+const applyServiceQuotaTemplateResponseSchema = v.strictObject({
+  action: v.literal("applyServiceQuotaTemplate"),
+  success: v.literal(true),
+});
+
+const requestServiceQuotaIncreasesResponseSchema = v.strictObject({
+  action: v.literal("requestServiceQuotaIncreases"),
+  success: v.literal(true),
+  outcomes: v.array(
+    v.strictObject({
+      accountId: v.string(),
+      accountName: v.string(),
+      region: v.string(),
+      quotaCode: v.string(),
+      currentValue: v.optional(v.number()),
+      desiredValue: v.number(),
+      outcome: v.picklist(["requested", "wouldRequest", "alreadySufficient", "pending", "failed"]),
+      message: v.optional(v.string()),
+    }),
+  ),
+});
+
 export const lambdaResponseSchema = v.union([
   scanResponseSchema,
   getStateUrlResponseSchema,
@@ -234,6 +296,9 @@ export const lambdaResponseSchema = v.union([
   checkPendingStackSetsResponseSchema,
   createCloudTrailBucketResponseSchema,
   createOrgTrailResponseSchema,
+  getServiceQuotaTemplateResponseSchema,
+  applyServiceQuotaTemplateResponseSchema,
+  requestServiceQuotaIncreasesResponseSchema,
   errorResponseSchema,
 ]);
 

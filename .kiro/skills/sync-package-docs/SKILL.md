@@ -12,7 +12,7 @@ This is the `@beesolve/aws-accounts` binding for the generic `agentic-package-do
 Substitute these into the generic skill's placeholders:
 
 - **Package:** `@beesolve/aws-accounts` (npm name == scope). Single published package; docs live at the repo ROOT.
-- **Shape:** BOTH a CLI (`bin` `aws-accounts` -> `bin/cli.js`) AND a library with subpath exports `./security` and `./scpCollection`.
+- **Shape:** BOTH a CLI (`bin` `aws-accounts` -> `bin/cli.js`) AND a library with subpath exports `./security`, `./scpCollection` and `./serviceQuotas`.
 - **Repo URL / branch:** `https://github.com/BeeSolve/aws-accounts`, branch `main`. Mind the org casing: `BeeSolve`.
 - **Package manager:** npm. mise pins the development Node.js version (`mise.toml`); the package supports Node.js 24+ (`engines`).
 - **Install command:**
@@ -21,8 +21,9 @@ Substitute these into the generic skill's placeholders:
 - **Layout:** single-package repo. `DOCS.md` at root, `docs/how-to/*.md` guides at root. Source under `src/`.
 - **Public library API (verify in source before writing):**
   - `./security` (`src/security.ts`): `toPolicies`, `toSecurityBaseline`, `SecurityBaselineOptions`.
+  - `./serviceQuotas` (`src/serviceQuotas.ts`): `toServiceQuotas`, `ServiceQuotasOptions`, and re-exports of `serviceQuotaCatalog`, `serviceQuotaCodes`, `ServiceQuotaCode` from `@beesolve/service-quotas-ts`.
   - `./scpCollection` (`src/scpCollection.ts`): `toScpCollection`, `buildExemptRolesCondition`, `buildPolicyDocument`, types `PolicyEntry` / `ScpCollection`, and the `*Options` interfaces.
-- **CLI commands (verify in `src/cli.ts` and `src/commands/`):** `bootstrap`, `scan`, `init`, `regenerate`, `validate`, `graveyard` (+ `graveyard close`), `config reveal`, `profile`, `plan`, `apply`, `upgrade`, `drift`. The README is the comprehensive source - DOCS.md and the getting-started guide must NAVIGATE to it, not duplicate it.
+- **CLI commands (verify in `src/cli.ts` and `src/commands/`):** `bootstrap`, `scan`, `init`, `regenerate`, `validate`, `graveyard` (+ `graveyard close`), `config reveal`, `profile`, `plan`, `apply`, `upgrade`, `drift`, `quotas request`. The README is the comprehensive source - DOCS.md and the getting-started guide must NAVIGATE to it, not duplicate it.
 
 ## Publish Mechanism
 

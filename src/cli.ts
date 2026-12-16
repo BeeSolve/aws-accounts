@@ -23,6 +23,7 @@ import {
   runRemoteApply,
   runRemoteUpgrade,
   runRemoteDrift,
+  runRemoteQuotasRequest,
 } from "./commands/remote.js";
 import { runValidateCommand } from "./commands/validate.js";
 import { classifyCliError, exitCodeForCliErrorKind, toUsageError } from "./error.js";
@@ -43,6 +44,7 @@ const commands = [
   "apply",
   "upgrade",
   "drift",
+  "quotas",
 ] as const;
 type CommandName = (typeof commands)[number];
 function isCommandName(value: unknown): value is CommandName {
@@ -59,6 +61,8 @@ async function main(): Promise<void> {
       region: { type: "string" },
       yes: { type: "boolean", default: false },
       "ignore-unsupported": { type: "boolean", default: false },
+      account: { type: "string", multiple: true },
+      "dry-run": { type: "boolean", default: false },
       "allow-destructive": { type: "boolean", default: false },
       "redeploy-stacksets": { type: "boolean", default: false },
       refresh: { type: "boolean", default: false },
@@ -224,6 +228,19 @@ async function main(): Promise<void> {
     await runRemoteDrift(remoteInput);
     return;
   }
+  if (command === "quotas") {
+    const subcommand = args.positionals[1];
+    if (subcommand !== "request") {
+      printHelp(logger);
+      throw toUsageError(`Unknown quotas subcommand: "${subcommand}". Valid subcommands: request`);
+    }
+    await runRemoteQuotasRequest({
+      input: remoteInput,
+      accounts: args.values.account ?? [],
+      dryRun: args.values["dry-run"] ?? false,
+    });
+    return;
+  }
   assertUnreachable(command, `Unhandled remote command: "${String(command)}"`);
 }
 
@@ -249,6 +266,9 @@ function printHelp(logger: Logger): void {
   );
   logger.log(`  ${cmd} upgrade [--profile <name>] [--region <region>]`);
   logger.log(`  ${cmd} drift [--profile <name>] [--region <region>] [--refresh]`);
+  logger.log(
+    `  ${cmd} quotas request [--account <name|id>]... [--dry-run] [--profile <name>] [--region <region>]`,
+  );
   logger.log("");
   logger.log("Environment fallback:");
   logger.log("  AWS_PROFILE, AWS_REGION, AWS_DEFAULT_REGION");

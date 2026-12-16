@@ -217,6 +217,18 @@ export const awsConfigModelSchema = v.strictObject({
       ),
     }),
   ),
+  serviceQuotas: v.optional(
+    v.strictObject({
+      quotas: v.array(
+        v.strictObject({
+          serviceCode: v.string(),
+          quotaCode: v.string(),
+          desiredValue: v.number(),
+          regions: v.array(v.string()),
+        }),
+      ),
+    }),
+  ),
 });
 
 export type AwsConfigModel = v.InferOutput<typeof awsConfigModelSchema>;

@@ -30,16 +30,27 @@ import { invokeLambda } from "../lambdaClient.js";
 import type { Logger } from "../logger.js";
 import {
   isDestructiveOperation,
+  stackSetNames,
   type Operation,
   type Plan,
   type StackSetOperation,
 } from "../operations.js";
 import { isCacheFresh, readStateCache, writeStateCache } from "../remoteStateCache.js";
+import { serviceQuotaAccessRoleName } from "../serviceQuotaAccess.js";
 import { validateState, type StateFile } from "../state.js";
 import { getStandardTags } from "../tags.js";
 
 const remoteCommandSchema = v.object({
-  subcommand: v.picklist(["bootstrap", "scan", "init", "plan", "apply", "upgrade", "drift"]),
+  subcommand: v.picklist([
+    "bootstrap",
+    "scan",
+    "init",
+    "plan",
+    "apply",
+    "upgrade",
+    "drift",
+    "quotas",
+  ]),
   profile: v.optional(v.string()),
   region: v.optional(v.string()),
   flags: v.object({
@@ -84,6 +95,7 @@ export { runRemoteBootstrap } from "./remoteBootstrap.js";
 export { runRemoteDrift } from "./remoteDrift.js";
 export { runRemoteInit } from "./remoteInit.js";
 export { runRemoteApply, runRemotePlan } from "./remotePlanApply.js";
+export { runRemoteQuotasRequest } from "./remoteServiceQuotas.js";
 export { runRemoteScan } from "./remoteScan.js";
 export { runRemoteUpgrade } from "./remoteUpgrade.js";
 
@@ -539,7 +551,29 @@ export async function applyLambdaRolePolicy(props: {
       {
         Effect: "Allow",
         Action: "sts:AssumeRole",
-        Resource: "arn:aws:iam::*:role/BeesolveSecuritySetupRole",
+        Resource: [
+          "arn:aws:iam::*:role/BeesolveSecuritySetupRole",
+          `arn:aws:iam::*:role/${serviceQuotaAccessRoleName}`,
+        ],
+      },
+      {
+        Effect: "Allow",
+        Action: [
+          "servicequotas:GetServiceQuota",
+          "servicequotas:GetAWSDefaultServiceQuota",
+          "servicequotas:RequestServiceQuotaIncrease",
+          "servicequotas:ListRequestedServiceQuotaChangeHistoryByQuota",
+          "servicequotas:AssociateServiceQuotaTemplate",
+          "servicequotas:GetAssociationForServiceQuotaTemplate",
+          "servicequotas:ListServiceQuotaIncreaseRequestsInTemplate",
+          "servicequotas:PutServiceQuotaIncreaseRequestIntoTemplate",
+        ],
+        Resource: "*",
+      },
+      {
+        Effect: "Allow",
+        Action: "iam:CreateServiceLinkedRole",
+        Resource: "arn:aws:iam::*:role/aws-service-role/servicequotas.amazonaws.com/*",
       },
       {
         Effect: "Allow",
@@ -660,7 +694,9 @@ export async function waitForLambdaReady(
   throw new Error("Timed out waiting for Lambda function to become ready.");
 }
 
-const validStackSetNames = new Set(["security-setup", "config-recorder", "guardduty-member"]);
+function isStackSetName(value: string): value is StackSetOperation["stackSetName"] {
+  return (stackSetNames as ReadonlyArray<string>).includes(value);
+}
 
 export function computeStackSetOperations(
   config: AwsConfigModel,
@@ -681,7 +717,8 @@ export function computeStackSetOperations(
   const deliveryBucketName = `config-delivery-${context.organizationId}-${context.region}`;
   const deployed = context.forceRedeploy ? [] : (context.deployedStackSets ?? []);
   return baseline.stackSets.flatMap((ss) => {
-    if (!validStackSetNames.has(ss.templateKey)) return [];
+    const stackSetName = ss.templateKey;
+    if (!isStackSetName(stackSetName)) return [];
     const resolvedTargets = ss.targets.map((t) => {
       const id = context.ouIdsByName[t];
       if (!id) throw new Error(`Cannot resolve OU name "${t}" to an ID. Run 'scan' first.`);
@@ -697,8 +734,7 @@ export function computeStackSetOperations(
     return [
       {
         action: "create" as const,
-        // eslint-disable-next-line typescript/no-unsafe-type-assertion
-        stackSetName: ss.templateKey as "security-setup" | "config-recorder" | "guardduty-member",
+        stackSetName,
         targets: resolvedTargets,
         parameters: ss.parameters.map((p) => ({
           key: p.key,

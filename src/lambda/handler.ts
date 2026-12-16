@@ -21,6 +21,11 @@ import {
   createOrgTrail,
 } from "./security.js";
 import {
+  applyServiceQuotaTemplate,
+  getServiceQuotaTemplate,
+  requestServiceQuotaIncreases,
+} from "./serviceQuotas.js";
+import {
   checkPendingStackSets,
   deployStackSet,
   getUploadUrl,
@@ -172,6 +177,27 @@ export async function handler(event: unknown, context?: HandlerContext): Promise
       const response = await createOrgTrail({
         bucketName: request.bucketName,
         region: request.region,
+      });
+      return validateResponse(response);
+    }
+    if (request.action === "getServiceQuotaTemplate") {
+      const response = await getServiceQuotaTemplate({ regions: request.regions });
+      return validateResponse(response);
+    }
+    if (request.action === "applyServiceQuotaTemplate") {
+      const response = await applyServiceQuotaTemplate({
+        organizationsClient,
+        quotas: request.quotas,
+      });
+      return validateResponse(response);
+    }
+    if (request.action === "requestServiceQuotaIncreases") {
+      const response = await requestServiceQuotaIncreases({
+        organizationsClient,
+        stsClient,
+        quotas: request.quotas,
+        accounts: request.accounts,
+        dryRun: request.dryRun,
       });
       return validateResponse(response);
     }

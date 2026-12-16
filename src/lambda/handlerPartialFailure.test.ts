@@ -140,6 +140,12 @@ mock.module("@aws-sdk/client-organizations", {
     DescribeOrganizationCommand: class {
       constructor() {}
     },
+    EnableAWSServiceAccessCommand: class {
+      constructor() {}
+    },
+    ListAccountsCommand: class {
+      constructor() {}
+    },
   },
 });
 

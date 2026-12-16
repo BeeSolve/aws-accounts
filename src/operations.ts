@@ -373,9 +373,16 @@ export const unsupportedDiffSchema = v.strictObject({
   description: v.string(),
 });
 
+export const stackSetNames = [
+  "security-setup",
+  "config-recorder",
+  "guardduty-member",
+  "service-quotas-access",
+] as const;
+
 export const stackSetOperationSchema = v.strictObject({
   action: v.picklist(["create", "update"]),
-  stackSetName: v.picklist(["security-setup", "config-recorder", "guardduty-member"]),
+  stackSetName: v.picklist(stackSetNames),
   targets: v.array(v.string()),
   parameters: v.array(v.strictObject({ key: v.string(), value: v.string() })),
   regions: v.array(v.string()),

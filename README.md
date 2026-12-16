@@ -130,6 +130,7 @@ Action: [iam.s3("GetObject"), iam.identitystore("CreateGroupMembership")];
 - Create, update, attach, detach and delete organization policies: SCPs, RCPs, tag policies, AI services opt-out policies and backup policies (detach and delete require `--allow-destructive`)
 - Register and deregister delegated administrators (deregistering requires `--allow-destructive`)
 - Deploy the opt-in security baseline (CloudTrail, AWS Config, GuardDuty, root access management) through CloudFormation StackSets, see [Security Baseline](./docs/security-baseline.md)
+- Keep an organization-wide Service Quotas request template for new accounts, and raise quotas in existing accounts with `quotas request`, see [Service Quotas](./docs/how-to/service-quotas.md)
 
 ### IAM Identity Center
 
@@ -173,6 +174,8 @@ Options:
   --allow-destructive       Allow destructive operations (apply command)
   --redeploy-stacksets      Force re-deployment of security baseline StackSets (apply command)
   --ignore-unsupported      Proceed with non-destructive unsupported diffs (apply command)
+  --account <name|id>       Limit `quotas request` to an account (repeatable)
+  --dry-run                 Show what `quotas request` would request without requesting it
   --refresh                 Re-fetch the state stored by the Lambda (plan, drift). Does not re-read live AWS; run `scan` for that
   --sso-start-url <url>     IAM Identity Center access portal URL (fallback: AWS_SSO_START_URL)
   --sso-session <name>      SSO session name for profile output (fallback: AWS_SSO_SESSION; default: sso)

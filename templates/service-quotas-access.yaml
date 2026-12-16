@@ -1,0 +1,31 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "Role that lets beesolve-aws-accounts request service quota increases in this account"
+Parameters:
+  ManagementAccountId:
+    Type: String
+    Description: AWS account ID of the management account where the Lambda runs
+Resources:
+  ServiceQuotasRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: BeesolveServiceQuotasRole
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${ManagementAccountId}:role/beesolve-aws-accounts-lambda-role"
+            Action: "sts:AssumeRole"
+      Policies:
+        - PolicyName: ServiceQuotas
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ServiceQuotas
+                Effect: Allow
+                Action:
+                  - "servicequotas:GetServiceQuota"
+                  - "servicequotas:GetAWSDefaultServiceQuota"
+                  - "servicequotas:RequestServiceQuotaIncrease"
+                  - "servicequotas:ListRequestedServiceQuotaChangeHistoryByQuota"
+                Resource: "*"

@@ -28,6 +28,11 @@ import {
   readDeploymentFromContext,
   warnIfRemotePoliciesNotInConfig,
 } from "./remote.js";
+import {
+  applyServiceQuotaTemplate,
+  computeServiceQuotaTemplateChanges,
+  displayServiceQuotaTemplateChanges,
+} from "./remoteServiceQuotas.js";
 
 export async function runRemotePlan(input: RemoteCommandInput): Promise<void> {
   const deployment = await readDeploymentFromContext();
@@ -79,7 +84,17 @@ export async function runRemotePlan(input: RemoteCommandInput): Promise<void> {
     deployedStackSets: currentState.deployedStackSets,
   });
 
-  if (plan.operations.length === 0 && (stackSetOperations?.length ?? 0) === 0) {
+  const quotaChanges = await computeServiceQuotaTemplateChanges({
+    quotas: config.serviceQuotas?.quotas ?? [],
+    lambdaClient: input.lambdaClient,
+    lambdaArn: deployment.lambdaArn,
+  });
+
+  if (
+    plan.operations.length === 0 &&
+    (stackSetOperations?.length ?? 0) === 0 &&
+    quotaChanges.length === 0
+  ) {
     input.logger.log("No changes: aws.config.ts already matches the current remote state.");
     input.logger.log("");
     input.logger.log("Edit aws.config.ts to make changes, then run 'plan' again.");
@@ -87,6 +102,7 @@ export async function runRemotePlan(input: RemoteCommandInput): Promise<void> {
   }
 
   displayPlan({ plan, stackSetOperations, logger: input.logger });
+  displayServiceQuotaTemplateChanges({ changes: quotaChanges, logger: input.logger });
   input.logger.log("");
   input.logger.log("Run 'apply' to execute these changes.");
 }
@@ -144,7 +160,17 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
     forceRedeploy: input.flags.redeployStacksets,
   });
 
-  if (plan.operations.length === 0 && (stackSetOperations?.length ?? 0) === 0) {
+  const quotaChanges = await computeServiceQuotaTemplateChanges({
+    quotas: config.serviceQuotas?.quotas ?? [],
+    lambdaClient: input.lambdaClient,
+    lambdaArn: deployment.lambdaArn,
+  });
+
+  if (
+    plan.operations.length === 0 &&
+    (stackSetOperations?.length ?? 0) === 0 &&
+    quotaChanges.length === 0
+  ) {
     input.logger.log("No changes: aws.config.ts already matches the current remote state.");
     input.logger.log(
       "If you expected changes, verify your config with aws-accounts validate or run 'scan' to re-read live AWS (changes made outside this tool are not visible until you scan).",
@@ -153,10 +179,13 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
   }
 
   const hasChanges =
-    plan.operations.length > 0 || (stackSetOperations != null && stackSetOperations.length > 0);
+    plan.operations.length > 0 ||
+    (stackSetOperations != null && stackSetOperations.length > 0) ||
+    quotaChanges.length > 0;
 
   if (hasChanges) {
     displayPlan({ plan, stackSetOperations, logger: input.logger });
+    displayServiceQuotaTemplateChanges({ changes: quotaChanges, logger: input.logger });
 
     if (plan.operations.some(isDestructiveOperation) && !input.flags.allowDestructive) {
       throw new Error("Destructive operations detected. Pass --allow-destructive to proceed.");
@@ -309,6 +338,15 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
       };
       await writeStateCache(cachePath, updatedState);
     }
+  }
+
+  if (quotaChanges.length > 0) {
+    await applyServiceQuotaTemplate({
+      quotas: config.serviceQuotas?.quotas ?? [],
+      lambdaClient: input.lambdaClient,
+      lambdaArn: deployment.lambdaArn,
+      logger: input.logger,
+    });
   }
 
   // Ensure Config delivery bucket and aggregator exist when deploying security baseline StackSets
