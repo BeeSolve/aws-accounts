@@ -5,6 +5,7 @@ import {
   serviceQuotaAccessTemplateKey,
   serviceQuotaCatalog,
   serviceQuotaCodes,
+  serviceQuotaCodesByName,
   toServiceQuotas,
 } from "./serviceQuotas.js";
 
@@ -17,6 +18,10 @@ describe("serviceQuotaCatalog", () => {
   it("comes from the generated catalog package", () => {
     assert.ok(serviceQuotaCodes.length > 1000);
     assert.equal(serviceQuotaCatalog["L-B99A9384"].name, "Concurrent executions");
+  });
+
+  it("maps quota names to codes per service", () => {
+    assert.equal(serviceQuotaCodesByName.lambda["Concurrent executions"], "L-B99A9384");
   });
 
   it("lists Lambda concurrent executions", () => {
@@ -98,6 +103,73 @@ describe("toServiceQuotas", () => {
           quotas: [{ quotaCode: "L-B99A9384", value: 1000 }],
         }),
       /has no regions/,
+    );
+  });
+
+  it("resolves a quota selected by service and name to its code", () => {
+    const result = toServiceQuotas(baseConfig, {
+      regions: ["eu-west-1"],
+      quotas: [{ service: "lambda", quota: "Concurrent executions", value: 1000 }],
+    });
+    assert.deepEqual(result.serviceQuotas.quotas, [
+      {
+        serviceCode: "lambda",
+        quotaCode: "L-B99A9384",
+        desiredValue: 1000,
+        regions: ["eu-west-1"],
+      },
+    ]);
+  });
+
+  it("accepts names and codes in the same list", () => {
+    const result = toServiceQuotas(baseConfig, {
+      regions: ["eu-west-1"],
+      quotas: [
+        { service: "lambda", quota: "Concurrent executions", value: 1000 },
+        { quotaCode: "L-2ACBD22F", value: 500 },
+      ],
+    });
+    assert.deepEqual(
+      result.serviceQuotas.quotas.map((quota) => quota.quotaCode),
+      ["L-B99A9384", "L-2ACBD22F"],
+    );
+  });
+
+  it("rejects the same quota selected by name and by code", () => {
+    assert.throws(
+      () =>
+        toServiceQuotas(baseConfig, {
+          regions: ["eu-west-1"],
+          quotas: [
+            { service: "lambda", quota: "Concurrent executions", value: 1000 },
+            { quotaCode: "L-B99A9384", value: 1000 },
+          ],
+        }),
+      /"L-B99A9384" is declared twice/,
+    );
+  });
+
+  it("explains a quota name that is not in the catalog", () => {
+    assert.throws(
+      () =>
+        toServiceQuotas(baseConfig, {
+          regions: ["eu-west-1"],
+          // eslint-disable-next-line typescript/no-unsafe-type-assertion
+          quotas: [{ service: "lambda", quota: "Old name" as "Concurrent executions", value: 1 }],
+        }),
+      /"Old name" of service "lambda".*renamed.*"quotaCode".*npm update @beesolve\/service-quotas-ts/,
+    );
+  });
+
+  it("explains a service that is not in the catalog", () => {
+    assert.throws(
+      () =>
+        toServiceQuotas(baseConfig, {
+          regions: ["eu-west-1"],
+          // eslint-disable-next-line typescript/no-unsafe-type-assertion
+          quotas: [{ service: "nope" as "lambda", quota: "Concurrent executions", value: 1 }],
+        }),
+      /service "nope" is not in the installed/,
     );
   });
 

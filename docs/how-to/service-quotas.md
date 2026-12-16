@@ -19,15 +19,24 @@ import { withServiceQuotas } from "./aws.config.types.js";
 export default withServiceQuotas(config, {
   regions: ["eu-central-1", "us-east-1"],
   quotas: [
-    { quotaCode: "L-B99A9384", value: 1000 },
-    { quotaCode: "L-2ACBD22F", value: 500, regions: ["eu-central-1"] },
+    { service: "lambda", quota: "Concurrent executions", value: 1000 },
+    {
+      service: "lambda",
+      quota: "Function and layer storage",
+      value: 500,
+      regions: ["eu-central-1"],
+    },
+    { quotaCode: "L-0263D0A3", value: 10 }, // EC2-VPC Elastic IPs
   ],
 });
 ```
 
-- `quotaCode` is a picklist of every quota that Service Quotas reports as adjustable at account level. The catalog comes from `@beesolve/service-quotas-ts`, which is regenerated nightly. `serviceQuotaCatalog` and `serviceQuotaCodes` are re-exported from `@beesolve/aws-accounts/serviceQuotas`. The dependency uses a caret range, so a fresh install picks up the newest catalog. In an existing project, run `npm update @beesolve/service-quotas-ts` to make newly added quotas selectable.
+- Select a quota by `service` and `quota` name. `service` is a picklist of service codes. Once it is set, `quota` autocompletes that service's quota names only. `withServiceQuotas` maps the name to the quota code.
+- Or select it by `quotaCode`, a picklist of every quota code. Codes never change. AWS can rename a quota, and a renamed quota makes the config fail until you pick the new name, so use `quotaCode` when that matters to you.
+- When AWS gives two quotas of one service the same name, both names get the code appended, for example `"Replenishment rate of SetKeepJobFlowAliveWhenNoSteps calls (L-BC4C3BE9)"`.
+- The quotas are every quota that Service Quotas reports as adjustable at account level. The catalog comes from `@beesolve/service-quotas-ts`, which is regenerated nightly, and `@beesolve/aws-accounts/serviceQuotas` re-exports it. The dependency uses a caret range, so a fresh install picks up the newest catalog. In an existing project, run `npm update @beesolve/service-quotas-ts` to make newly added quotas selectable.
 - `regions` applies to every quota. A quota can override it with its own `regions`.
-- `L-B99A9384` is Lambda "Concurrent executions". Function memory has no quota of its own. AWS lifts the 3008 MB cap when concurrency is raised.
+- Function memory has no quota of its own. AWS lifts the 3008 MB cap when Lambda "Concurrent executions" (`L-B99A9384`) is raised.
 - `accessRoleTargets` (optional, default `["root"]`) chooses the OUs that receive the `BeesolveServiceQuotasRole` StackSet.
 
 Wrap `withSecurityBaseline(...)` first if you use both: `withServiceQuotas(withSecurityBaseline(config, ...), ...)`.
@@ -55,4 +64,4 @@ For each active account, region and quota the command reads the current value an
 
 - Running `quotas request` before `apply` has deployed the StackSet: every member account fails with "Cannot assume BeesolveServiceQuotasRole".
 - Expecting an instant result: AWS can approve automatically, open a Support case, or deny. Very new accounts often have increases denied until they have usage history.
-- Using a quota code that is not in the installed catalog: `withServiceQuotas` throws when the config is loaded. Run `npm update @beesolve/service-quotas-ts`.
+- Using a quota code or name that is not in the installed catalog: the config does not type-check, and `withServiceQuotas` throws when it is loaded. For a new quota, run `npm update @beesolve/service-quotas-ts`. For a renamed one, pick the new name or switch to `quotaCode`.
