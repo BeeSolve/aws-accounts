@@ -74,21 +74,12 @@ export async function deployStackSet(props: {
     managedByTag: props.managedByTag,
   });
 
-  if (props.waitForCompletion && operationId !== "instances-already-exist") {
-    for (let i = 0; i < 60; i++) {
-      const opStatus = await props.cloudFormationClient.send(
-        new DescribeStackSetOperationCommand({
-          StackSetName: props.stackSetName,
-          OperationId: operationId,
-        }),
-      );
-      const status = opStatus.StackSetOperation?.Status;
-      if (status === "SUCCEEDED") break;
-      if (status === "FAILED" || status === "STOPPED") {
-        throw new Error(`StackSet operation ${operationId} ${status}`);
-      }
-      await delay(5000);
-    }
+  if (props.waitForCompletion) {
+    await waitForStackSetOperation({
+      cloudFormationClient: props.cloudFormationClient,
+      stackSetName: props.stackSetName,
+      operationId,
+    });
   }
 
   return {
@@ -101,6 +92,9 @@ export async function deployStackSet(props: {
 
 type DeployOrUpdateResult = { stackSetId: string; operationId: string };
 
+const operationPollIntervalMs = 5000;
+const operationPollAttempts = 240;
+
 async function deployOrUpdateStackSet(props: {
   cloudFormationClient: CloudFormationClient;
   stackSetName: string;
@@ -110,17 +104,22 @@ async function deployOrUpdateStackSet(props: {
   regions: Array<string>;
   managedByTag: { Key: string; Value: string };
 }): Promise<DeployOrUpdateResult> {
+  let existing: { organizationalUnitIds: Array<string>; regions: Array<string> };
   try {
-    await props.cloudFormationClient.send(
+    const described = await props.cloudFormationClient.send(
       new DescribeStackSetCommand({ StackSetName: props.stackSetName }),
     );
+    existing = {
+      organizationalUnitIds: described.StackSet?.OrganizationalUnitIds ?? [],
+      regions: described.StackSet?.Regions ?? [],
+    };
   } catch (error: unknown) {
     if (getErrorName(error) === "StackSetNotFoundException") {
       return createNewStackSet(props);
     }
     throw error;
   }
-  return updateExistingStackSet(props);
+  return updateExistingStackSet({ ...props, existing });
 }
 
 async function createNewStackSet(props: {
@@ -155,6 +154,11 @@ async function createNewStackSet(props: {
   return { stackSetId, operationId };
 }
 
+/**
+ * Updates the template and parameters of every existing instance, then adds instances for
+ * target OUs and regions that have none yet. A StackSet runs one operation at a time, so an
+ * instance creation waits until the update has finished.
+ */
 async function updateExistingStackSet(props: {
   cloudFormationClient: CloudFormationClient;
   stackSetName: string;
@@ -162,10 +166,11 @@ async function updateExistingStackSet(props: {
   cfnParams: Array<{ ParameterKey: string; ParameterValue: string }>;
   targets: Array<string>;
   regions: Array<string>;
-  managedByTag: { Key: string; Value: string };
+  existing: { organizationalUnitIds: Array<string>; regions: Array<string> };
 }): Promise<DeployOrUpdateResult> {
+  let operationId: string;
   try {
-    await props.cloudFormationClient.send(
+    const updateResult = await props.cloudFormationClient.send(
       new UpdateStackSetCommand({
         StackSetName: props.stackSetName,
         TemplateBody: props.templateBody,
@@ -173,26 +178,72 @@ async function updateExistingStackSet(props: {
         Capabilities: ["CAPABILITY_IAM", "CAPABILITY_NAMED_IAM"],
       }),
     );
-  } catch (updateError: unknown) {
-    if (getErrorName(updateError) !== "OperationInProgressException") throw updateError;
+    operationId = updateResult.OperationId ?? "update-in-progress";
+  } catch (error: unknown) {
+    if (getErrorName(error) === "OperationInProgressException") {
+      throw new Error(
+        `Another operation on StackSet "${props.stackSetName}" is still running. Wait until it finishes, then run apply again.`,
+      );
+    }
+    throw error;
   }
-  const stackSetId = props.stackSetName;
-  try {
+
+  const newTargets = props.targets.filter(
+    (target) => !props.existing.organizationalUnitIds.includes(target),
+  );
+  const newRegions = props.regions.filter((region) => !props.existing.regions.includes(region));
+  const instanceCreations = [
+    ...(newTargets.length > 0 ? [{ targets: newTargets, regions: props.regions }] : []),
+    ...(newRegions.length > 0
+      ? [
+          {
+            targets: props.targets.filter((target) => !newTargets.includes(target)),
+            regions: newRegions,
+          },
+        ]
+      : []),
+  ].filter((creation) => creation.targets.length > 0);
+
+  for (const creation of instanceCreations) {
+    await waitForStackSetOperation({
+      cloudFormationClient: props.cloudFormationClient,
+      stackSetName: props.stackSetName,
+      operationId,
+    });
     const instanceResult = await props.cloudFormationClient.send(
       new CreateStackInstancesCommand({
         StackSetName: props.stackSetName,
-        Regions: props.regions,
-        DeploymentTargets: { OrganizationalUnitIds: props.targets },
+        Regions: creation.regions,
+        DeploymentTargets: { OrganizationalUnitIds: creation.targets },
       }),
     );
-    const operationId = instanceResult.OperationId ?? "update-in-progress";
-    return { stackSetId, operationId };
-  } catch (instanceError: unknown) {
-    if (getErrorName(instanceError) !== "StackInstanceNotFoundException") {
-      throw instanceError;
-    }
-    return { stackSetId, operationId: "instances-already-exist" };
+    operationId = instanceResult.OperationId ?? "create-in-progress";
   }
+  return { stackSetId: props.stackSetName, operationId };
+}
+
+async function waitForStackSetOperation(props: {
+  cloudFormationClient: CloudFormationClient;
+  stackSetName: string;
+  operationId: string;
+}): Promise<void> {
+  for (let attempt = 0; attempt < operationPollAttempts; attempt++) {
+    const operation = await props.cloudFormationClient.send(
+      new DescribeStackSetOperationCommand({
+        StackSetName: props.stackSetName,
+        OperationId: props.operationId,
+      }),
+    );
+    const status = operation.StackSetOperation?.Status;
+    if (status === "SUCCEEDED") return;
+    if (status === "FAILED" || status === "STOPPED") {
+      throw new Error(`StackSet operation ${props.operationId} ${status}`);
+    }
+    await delay(operationPollIntervalMs);
+  }
+  throw new Error(
+    `StackSet operation ${props.operationId} on "${props.stackSetName}" did not finish in time. Wait until it finishes, then run apply again.`,
+  );
 }
 
 export async function checkPendingStackSets(props: {

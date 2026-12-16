@@ -50,6 +50,8 @@ function createTemplateS3(props: { template: string | undefined }): {
 
 function createCloudFormation(props: {
   stackSetExists: boolean;
+  existingTargets?: Array<string>;
+  existingRegions?: Array<string>;
   updateError?: Error;
   instanceError?: Error;
   operationStatuses?: Array<string>;
@@ -63,12 +65,17 @@ function createCloudFormation(props: {
         commands.push(command);
         if (command instanceof DescribeStackSetCommand) {
           if (!props.stackSetExists) throw namedError("StackSetNotFoundException");
-          return {};
+          return {
+            StackSet: {
+              OrganizationalUnitIds: props.existingTargets ?? [],
+              Regions: props.existingRegions ?? [],
+            },
+          };
         }
         if (command instanceof CreateStackSetCommand) return { StackSetId: "ss-id" };
         if (command instanceof UpdateStackSetCommand) {
           if (props.updateError != null) throw props.updateError;
-          return {};
+          return { OperationId: "op-update" };
         }
         if (command instanceof CreateStackInstancesCommand) {
           if (props.instanceError != null) throw props.instanceError;
@@ -143,19 +150,21 @@ test("deployStackSet updates an existing StackSet instead of creating it", async
   assert.ok(!cloudFormation.commands.some((command) => command instanceof CreateStackSetCommand));
 });
 
-test("deployStackSet tolerates an update that is already in progress", async () => {
+test("deployStackSet explains an update that collides with a running operation", async () => {
   const cloudFormation = createCloudFormation({
     stackSetExists: true,
     updateError: namedError("OperationInProgressException"),
   });
 
-  const response = await deployStackSet({
-    ...baseDeployProps,
-    s3Client: createTemplateS3({ template: "Resources: {}" }).client,
-    cloudFormationClient: cloudFormation.client,
-  });
-
-  assert.equal(response.success, true);
+  await assert.rejects(
+    () =>
+      deployStackSet({
+        ...baseDeployProps,
+        s3Client: createTemplateS3({ template: "Resources: {}" }).client,
+        cloudFormationClient: cloudFormation.client,
+      }),
+    /Another operation on StackSet "security-setup" is still running/,
+  );
 });
 
 test("deployStackSet rethrows unexpected update errors", async () => {
@@ -175,23 +184,112 @@ test("deployStackSet rethrows unexpected update errors", async () => {
   );
 });
 
-test("deployStackSet reports existing instances without waiting", async () => {
+function commandsOf<T>(commands: Array<unknown>, type: new (...args: never) => T): Array<T> {
+  return commands.filter((command): command is T => command instanceof type);
+}
+
+test("deployStackSet only updates when every target already has instances", async () => {
   const cloudFormation = createCloudFormation({
     stackSetExists: true,
-    instanceError: namedError("StackInstanceNotFoundException"),
+    existingTargets: ["ou-1", "ou-2"],
+    existingRegions: ["us-east-1"],
   });
 
   const response = await deployStackSet({
+    ...baseDeployProps,
+    s3Client: createTemplateS3({ template: "Resources: {}" }).client,
+    cloudFormationClient: cloudFormation.client,
+  });
+
+  assert.ok("operationId" in response && response.operationId === "op-update");
+  assert.equal(commandsOf(cloudFormation.commands, CreateStackInstancesCommand).length, 0);
+  assert.equal(commandsOf(cloudFormation.commands, DescribeStackSetOperationCommand).length, 0);
+});
+
+test("deployStackSet waits for the update before adding instances for a new target", async () => {
+  const cloudFormation = createCloudFormation({
+    stackSetExists: true,
+    existingTargets: ["ou-1"],
+    existingRegions: ["us-east-1"],
+    operationStatuses: ["SUCCEEDED"],
+  });
+
+  const response = await deployStackSet({
+    ...baseDeployProps,
+    s3Client: createTemplateS3({ template: "Resources: {}" }).client,
+    cloudFormationClient: cloudFormation.client,
+  });
+
+  const order = cloudFormation.commands.flatMap((command) => {
+    if (command instanceof UpdateStackSetCommand) return ["update"];
+    if (command instanceof DescribeStackSetOperationCommand) return ["wait"];
+    if (command instanceof CreateStackInstancesCommand) return ["createInstances"];
+    return [];
+  });
+  assert.deepEqual(order, ["update", "wait", "createInstances"]);
+  const [waited] = commandsOf(cloudFormation.commands, DescribeStackSetOperationCommand);
+  assert.equal(waited.input.OperationId, "op-update");
+  const [created] = commandsOf(cloudFormation.commands, CreateStackInstancesCommand);
+  assert.deepEqual(created.input.DeploymentTargets, { OrganizationalUnitIds: ["ou-2"] });
+  assert.deepEqual(created.input.Regions, ["us-east-1"]);
+  assert.ok("operationId" in response && response.operationId === "op-123");
+});
+
+test("deployStackSet adds instances of existing targets in a new region", async () => {
+  const cloudFormation = createCloudFormation({
+    stackSetExists: true,
+    existingTargets: ["ou-1", "ou-2"],
+    existingRegions: ["eu-west-1"],
+  });
+
+  await deployStackSet({
+    ...baseDeployProps,
+    s3Client: createTemplateS3({ template: "Resources: {}" }).client,
+    cloudFormationClient: cloudFormation.client,
+  });
+
+  const created = commandsOf(cloudFormation.commands, CreateStackInstancesCommand);
+  assert.equal(created.length, 1);
+  assert.deepEqual(created[0].input.DeploymentTargets, { OrganizationalUnitIds: ["ou-1", "ou-2"] });
+  assert.deepEqual(created[0].input.Regions, ["us-east-1"]);
+});
+
+test("deployStackSet stops when the update fails before adding instances", async () => {
+  const cloudFormation = createCloudFormation({
+    stackSetExists: true,
+    existingTargets: ["ou-1"],
+    existingRegions: ["us-east-1"],
+    operationStatuses: ["FAILED"],
+  });
+
+  await assert.rejects(
+    () =>
+      deployStackSet({
+        ...baseDeployProps,
+        s3Client: createTemplateS3({ template: "Resources: {}" }).client,
+        cloudFormationClient: cloudFormation.client,
+      }),
+    /op-update FAILED/,
+  );
+  assert.equal(commandsOf(cloudFormation.commands, CreateStackInstancesCommand).length, 0);
+});
+
+test("deployStackSet waits for the update itself when completion is requested", async () => {
+  const cloudFormation = createCloudFormation({
+    stackSetExists: true,
+    existingTargets: ["ou-1", "ou-2"],
+    existingRegions: ["us-east-1"],
+  });
+
+  await deployStackSet({
     ...baseDeployProps,
     waitForCompletion: true,
     s3Client: createTemplateS3({ template: "Resources: {}" }).client,
     cloudFormationClient: cloudFormation.client,
   });
 
-  assert.ok("operationId" in response && response.operationId === "instances-already-exist");
-  assert.ok(
-    !cloudFormation.commands.some((command) => command instanceof DescribeStackSetOperationCommand),
-  );
+  const [waited] = commandsOf(cloudFormation.commands, DescribeStackSetOperationCommand);
+  assert.equal(waited.input.OperationId, "op-update");
 });
 
 test("deployStackSet fails when a waited-for operation fails", async () => {
