@@ -251,7 +251,7 @@ const createOrgTrailResponseSchema = v.strictObject({
 const getServiceQuotaTemplateResponseSchema = v.strictObject({
   action: v.literal("getServiceQuotaTemplate"),
   success: v.literal(true),
-  associations: v.array(v.strictObject({ region: v.string(), associated: v.boolean() })),
+  associated: v.boolean(),
   entries: v.array(
     v.strictObject({
       region: v.string(),

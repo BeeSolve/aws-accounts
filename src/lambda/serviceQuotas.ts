@@ -36,6 +36,7 @@ type Credentials = { accessKeyId: string; secretAccessKey: string; sessionToken:
 const sdkClientConfig = { maxAttempts: 10, retryMode: "standard" } as const;
 const accountConcurrency = 5;
 const servicePrincipal = "servicequotas.amazonaws.com";
+const templateApiRegion = "us-east-1";
 const openRequestStatuses = ["PENDING", "CASE_OPENED"];
 
 const assumedCredentialsSchema = v.object({
@@ -47,23 +48,18 @@ const assumedCredentialsSchema = v.object({
 export async function getServiceQuotaTemplate(props: {
   regions: Array<string>;
 }): Promise<LambdaResponse> {
-  const perRegion = await Promise.all(
-    props.regions.map(async (region) => {
-      const client = new ServiceQuotasClient({ region, ...sdkClientConfig });
-      const associated = await isTemplateAssociated({ client });
-      if (!associated) return { region, associated, entries: [] };
-      const entries = await listTemplateEntries({ client, region });
-      return { region, associated, entries };
-    }),
-  );
+  const client = new ServiceQuotasClient({ region: templateApiRegion, ...sdkClientConfig });
+  const associated = await isTemplateAssociated({ client });
+  const entries = associated
+    ? (
+        await Promise.all(props.regions.map((region) => listTemplateEntries({ client, region })))
+      ).flat()
+    : [];
   return {
     action: "getServiceQuotaTemplate" as const,
     success: true,
-    associations: perRegion.map((entry) => ({
-      region: entry.region,
-      associated: entry.associated,
-    })),
-    entries: perRegion.flatMap((entry) => entry.entries),
+    associated,
+    entries,
   };
 }
 
@@ -75,26 +71,22 @@ export async function applyServiceQuotaTemplate(props: {
     new EnableAWSServiceAccessCommand({ ServicePrincipal: servicePrincipal }),
   );
 
-  const regions = [...new Set(props.quotas.flatMap((quota) => quota.regions))];
-  await Promise.all(
-    regions.map(async (region) => {
-      const client = new ServiceQuotasClient({ region, ...sdkClientConfig });
-      if (!(await isTemplateAssociated({ client }))) {
-        await client.send(new AssociateServiceQuotaTemplateCommand({}));
-      }
-      const regionQuotas = props.quotas.filter((quota) => quota.regions.includes(region));
-      for (const quota of regionQuotas) {
-        await client.send(
-          new PutServiceQuotaIncreaseRequestIntoTemplateCommand({
-            ServiceCode: quota.serviceCode,
-            QuotaCode: quota.quotaCode,
-            AwsRegion: region,
-            DesiredValue: quota.desiredValue,
-          }),
-        );
-      }
-    }),
-  );
+  const client = new ServiceQuotasClient({ region: templateApiRegion, ...sdkClientConfig });
+  if (!(await isTemplateAssociated({ client }))) {
+    await client.send(new AssociateServiceQuotaTemplateCommand({}));
+  }
+  for (const quota of props.quotas) {
+    for (const region of quota.regions) {
+      await client.send(
+        new PutServiceQuotaIncreaseRequestIntoTemplateCommand({
+          ServiceCode: quota.serviceCode,
+          QuotaCode: quota.quotaCode,
+          AwsRegion: region,
+          DesiredValue: quota.desiredValue,
+        }),
+      );
+    }
+  }
 
   return { action: "applyServiceQuotaTemplate" as const, success: true };
 }
@@ -339,7 +331,9 @@ async function isTemplateAssociated(props: { client: ServiceQuotasClient }): Pro
     );
     return association.ServiceQuotaTemplateAssociationStatus === "ASSOCIATED";
   } catch (error: unknown) {
-    if (getErrorName(error) === "AWSServiceAccessNotEnabledException") return false;
+    const name = getErrorName(error);
+    if (name === "AWSServiceAccessNotEnabledException") return false;
+    if (name === "ServiceQuotaTemplateNotInUseException") return false;
     throw error;
   }
 }

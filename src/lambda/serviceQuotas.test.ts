@@ -17,6 +17,7 @@ const behavior = {
   currentValue: 10,
   openRequests: new Array<Record<string, unknown>>(),
   requestError: undefined as Error | undefined,
+  associationError: undefined as Error | undefined,
 };
 
 class RecordingQuotasClient {
@@ -28,6 +29,7 @@ class RecordingQuotasClient {
     const commandName = command.constructor.name;
     calls.push({ commandName, input: command.input, config: this.config });
     if (commandName === "GetAssociationForServiceQuotaTemplateCommand") {
+      if (behavior.associationError != null) throw behavior.associationError;
       return {
         ServiceQuotaTemplateAssociationStatus: behavior.associated ? "ASSOCIATED" : "DISASSOCIATED",
       };
@@ -68,6 +70,7 @@ function reset(): void {
   behavior.currentValue = 10;
   behavior.openRequests = [];
   behavior.requestError = undefined;
+  behavior.associationError = undefined;
 }
 
 function callsFor(commandName: string): Array<RecordedCall> {
@@ -132,7 +135,8 @@ test("applyServiceQuotaTemplate enables access, associates and writes the entrie
   });
 
   assert.deepEqual(organizations.sent, ["EnableAWSServiceAccessCommand"]);
-  assert.equal(callsFor("AssociateServiceQuotaTemplateCommand").length, 2);
+  assert.equal(callsFor("AssociateServiceQuotaTemplateCommand").length, 1);
+  assert.ok(calls.every((call) => call.config.region === "us-east-1"));
   const puts = callsFor("PutServiceQuotaIncreaseRequestIntoTemplateCommand").map((call) => [
     call.input.AwsRegion,
     call.input.QuotaCode,
@@ -160,7 +164,7 @@ test("applyServiceQuotaTemplate skips the association when it already exists", a
   assert.equal(callsFor("AssociateServiceQuotaTemplateCommand").length, 0);
 });
 
-test("getServiceQuotaTemplate reports associations and entries per region", async () => {
+test("getServiceQuotaTemplate reads the template through us-east-1", async () => {
   reset();
   behavior.associated = true;
   behavior.templateEntries = [
@@ -173,7 +177,39 @@ test("getServiceQuotaTemplate reports associations and entries per region", asyn
   assert.deepEqual(response.entries, [
     { region: "eu-west-1", serviceCode: "lambda", quotaCode: "L-B99A9384", desiredValue: 1000 },
   ]);
-  assert.deepEqual(response.associations, [{ region: "eu-west-1", associated: true }]);
+  assert.equal(response.associated, true);
+  assert.ok(calls.every((call) => call.config.region === "us-east-1"));
+  assert.equal(
+    callsFor("ListServiceQuotaIncreaseRequestsInTemplateCommand")[0].input.AwsRegion,
+    "eu-west-1",
+  );
+});
+
+test("getServiceQuotaTemplate treats a never-used template as not associated", async () => {
+  reset();
+  behavior.associationError = Object.assign(new Error("not in use"), {
+    name: "ServiceQuotaTemplateNotInUseException",
+  });
+
+  const response = await serviceQuotas.getServiceQuotaTemplate({ regions: ["eu-west-1"] });
+
+  assert.ok("associated" in response);
+  assert.equal(response.associated, false);
+  assert.equal(callsFor("ListServiceQuotaIncreaseRequestsInTemplateCommand").length, 0);
+});
+
+test("applyServiceQuotaTemplate associates a template that was never used", async () => {
+  reset();
+  behavior.associationError = Object.assign(new Error("not in use"), {
+    name: "ServiceQuotaTemplateNotInUseException",
+  });
+
+  await serviceQuotas.applyServiceQuotaTemplate({
+    organizationsClient: createOrganizationsClient().client,
+    quotas: [quota],
+  });
+
+  assert.equal(callsFor("AssociateServiceQuotaTemplateCommand").length, 1);
 });
 
 test("requestServiceQuotaIncreases requests in every active account and skips closed ones", async () => {

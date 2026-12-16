@@ -45,11 +45,6 @@ export async function computeServiceQuotaTemplateChanges(props: {
     throw new Error("Unexpected response from Lambda getServiceQuotaTemplate action.");
   }
 
-  const associatedRegions = new Set(
-    response.associations
-      .filter((association) => association.associated)
-      .map((association) => association.region),
-  );
   return props.quotas.flatMap((quota) =>
     quota.regions.flatMap((region) => {
       const entry = response.entries.find(
@@ -58,7 +53,7 @@ export async function computeServiceQuotaTemplateChanges(props: {
           candidate.serviceCode === quota.serviceCode &&
           candidate.quotaCode === quota.quotaCode,
       );
-      if (associatedRegions.has(region) && entry?.desiredValue === quota.desiredValue) return [];
+      if (response.associated && entry?.desiredValue === quota.desiredValue) return [];
       return [
         {
           region,

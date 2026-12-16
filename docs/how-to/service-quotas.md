@@ -39,7 +39,7 @@ npx aws-accounts plan
 npx aws-accounts apply
 ```
 
-`apply` enables trusted access for `servicequotas.amazonaws.com`, associates the quota request template in each region, writes one entry per quota and region, and deploys the `service-quotas-access` StackSet. AWS files the requests automatically for accounts created after that. Entries removed from the config are not deleted from the template.
+`apply` enables trusted access for `servicequotas.amazonaws.com`, associates the quota request template (Service Quotas manages it only through `us-east-1`, whatever regions you target), writes one entry per quota and region, and deploys the `service-quotas-access` StackSet. AWS files the requests automatically for accounts created after that. Entries removed from the config are not deleted from the template.
 
 ### 3. Raise quotas in existing accounts
 
