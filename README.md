@@ -72,20 +72,21 @@ Requires **Node.js 24+** (tested on 24 and 26). The deployed Lambda runs on `nod
 
 ## Commands
 
-| Command         | Description                                                                                                 |
-| --------------- | ----------------------------------------------------------------------------------------------------------- |
-| `bootstrap`     | One-time setup: creates Organization (if needed), guides Identity Center enablement, deploys infrastructure |
-| `init`          | Scans live AWS state and generates `aws.config.ts` + `aws.config.types.ts`                                  |
-| `regenerate`    | Refreshes `aws.config.types.ts` (picklists, autocomplete) from current config                               |
-| `plan`          | Computes diff between desired config and actual AWS state                                                   |
-| `apply`         | Executes planned operations via Lambda                                                                      |
-| `upgrade`       | Updates the deployed Lambda function code                                                                   |
-| `scan`          | Refreshes remote state in S3 (advanced/recovery use)                                                        |
-| `drift`         | Shows what changed in AWS since last scan                                                                   |
-| `validate`      | Validates `aws.config.ts` locally without hitting AWS                                                       |
-| `config reveal` | Copies default CloudFormation templates to your project for customization                                   |
-| `graveyard`     | Lists accounts parked in the Graveyard OU                                                                   |
-| `profile`       | Generates an AWS CLI SSO profile block from local state                                                     |
+| Command          | Description                                                                                                 |
+| ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `bootstrap`      | One-time setup: creates Organization (if needed), guides Identity Center enablement, deploys infrastructure |
+| `init`           | Scans live AWS state and generates `aws.config.ts` + `aws.config.types.ts`                                  |
+| `regenerate`     | Refreshes `aws.config.types.ts` (picklists, autocomplete) from current config                               |
+| `plan`           | Computes diff between desired config and actual AWS state                                                   |
+| `apply`          | Executes planned operations via Lambda                                                                      |
+| `upgrade`        | Updates the deployed Lambda function code                                                                   |
+| `scan`           | Refreshes remote state in S3 (advanced/recovery use)                                                        |
+| `drift`          | Shows what changed in AWS since last scan                                                                   |
+| `validate`       | Validates `aws.config.ts` locally without hitting AWS                                                       |
+| `config reveal`  | Copies default CloudFormation templates to your project for customization                                   |
+| `graveyard`      | Lists accounts parked in the Graveyard OU                                                                   |
+| `profile`        | Generates an AWS CLI SSO profile block from local state                                                     |
+| `quotas request` | Raises the service quotas from `withServiceQuotas()` in existing accounts (`--account`, `--dry-run`)        |
 
 ## Configuration
 
