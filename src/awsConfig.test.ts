@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 
 import * as v from "valibot";
@@ -991,67 +991,41 @@ function getFixtureContext() {
   };
 }
 
+type UpdatableConfigModel = {
+  organizationalUnits: Array<{
+    name: string;
+    parentName: string | null;
+    accounts: Array<{
+      name: string;
+      email: string;
+      tags: Array<{ key: string; value: string }>;
+    }>;
+  }>;
+  users: Array<{ userName: string; displayName: string; email: string }>;
+  groups: Array<{ displayName: string; members: Array<string> }>;
+  permissionSets: Array<{
+    name: string;
+    description: string;
+    inlinePolicy?: Record<string, unknown>;
+    awsManagedPolicies: Array<string>;
+    customerManagedPolicies: Array<{ name: string; path: string }>;
+  }>;
+  assignments: Array<{
+    permissionSet: string;
+    group?: string;
+    user?: string;
+    accounts: Array<string>;
+  }>;
+};
+
 async function updateConfigModel(props: {
   configPath: string;
   typesPath?: string;
-  update: (config: {
-    organizationalUnits: Array<{
-      name: string;
-      parentName: string | null;
-      accounts: Array<{
-        name: string;
-        email: string;
-        tags: Array<{ key: string; value: string }>;
-      }>;
-    }>;
-    users: Array<{ userName: string; displayName: string; email: string }>;
-    groups: Array<{ displayName: string; members: Array<string> }>;
-    permissionSets: Array<{
-      name: string;
-      description: string;
-      inlinePolicy?: Record<string, unknown>;
-      awsManagedPolicies: Array<string>;
-      customerManagedPolicies: Array<{ name: string; path: string }>;
-    }>;
-    assignments: Array<{
-      permissionSet: string;
-      group?: string;
-      user?: string;
-      accounts: Array<string>;
-    }>;
-  }) => void;
+  update: (config: UpdatableConfigModel) => void;
 }): Promise<void> {
-  const typesPath = props.typesPath ?? join(dirname(props.configPath), "aws.config.types.ts");
-  void typesPath;
-  // eslint-disable-next-line typescript/no-unsafe-type-assertion
-  const parsedConfig = (await readConfigModelForTest({
+  const parsedConfig = await readConfigModelForTest<UpdatableConfigModel>({
     configPath: props.configPath,
-  })) as {
-    organizationalUnits: Array<{
-      name: string;
-      parentName: string | null;
-      accounts: Array<{
-        name: string;
-        email: string;
-        tags: Array<{ key: string; value: string }>;
-      }>;
-    }>;
-    users: Array<{ userName: string; displayName: string; email: string }>;
-    groups: Array<{ displayName: string; members: Array<string> }>;
-    permissionSets: Array<{
-      name: string;
-      description: string;
-      inlinePolicy?: Record<string, unknown>;
-      awsManagedPolicies: Array<string>;
-      customerManagedPolicies: Array<{ name: string; path: string }>;
-    }>;
-    assignments: Array<{
-      permissionSet: string;
-      group?: string;
-      user?: string;
-      accounts: Array<string>;
-    }>;
-  };
+  });
   props.update(parsedConfig);
   await writeConfigModelForTest({
     configPath: props.configPath,
