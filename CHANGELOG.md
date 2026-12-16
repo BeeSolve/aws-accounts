@@ -1,5 +1,11 @@
 # @beesolve/aws-accounts
 
+## 1.11.2
+
+### Patch Changes
+
+- 30f3867: Ship type declarations for `@beesolve/aws-accounts/serviceQuotas`. Without them the generated `aws.config.types.ts` could not resolve the module, so `quotaCode` in `withServiceQuotas()` was typed as `string` instead of the quota code picklist.
+
 ## 1.11.1
 
 ### Patch Changes
