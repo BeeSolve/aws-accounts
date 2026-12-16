@@ -1,5 +1,12 @@
 # @beesolve/aws-accounts
 
+## 1.11.1
+
+### Patch Changes
+
+- 9a300ac: Fix the Service Quotas request template: its APIs only work through `us-east-1`, so `plan` and `apply` failed with "Quota templates are not available in Region" when the Lambda ran elsewhere. The Lambda now always calls the template APIs in `us-east-1` and sets the target region on each entry.
+- ec79109: Document the `quotas request` command in the README commands table.
+
 ## 1.11.0
 
 ### Minor Changes
