@@ -48,7 +48,11 @@ npx aws-accounts plan
 npx aws-accounts apply
 ```
 
-`apply` enables trusted access for `servicequotas.amazonaws.com`, associates the quota request template (Service Quotas manages it only through `us-east-1`, whatever regions you target), writes one entry per quota and region, and deploys the `service-quotas-access` StackSet. AWS files the requests automatically for accounts created after that. Entries removed from the config are not deleted from the template.
+`apply` enables trusted access for `servicequotas.amazonaws.com`, associates the quota request template (Service Quotas manages it only through `us-east-1`, whatever regions you target), writes one entry per quota and region, and deploys the `service-quotas-access` StackSet. AWS files the requests automatically for accounts created after that.
+
+Once the config uses `withServiceQuotas`, it owns the whole template. A template entry that is not in the config is removed, including entries created by hand in the console. Removing a quota or a region from the config therefore shows up in `plan` as `[quota-template] remove ...`, and `apply` needs `--allow-destructive` for it. Removal only stops the request for accounts created afterwards. It never lowers a quota in an existing account.
+
+To empty the template, keep the wrapper with an empty list: `withServiceQuotas(config, { regions: [], quotas: [] })`. Without `withServiceQuotas` the template is left as it is.
 
 ### 3. Raise quotas in existing accounts
 

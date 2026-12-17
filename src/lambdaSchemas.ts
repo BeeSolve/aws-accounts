@@ -104,12 +104,15 @@ const quotaTargetSchema = v.strictObject({
 
 const getServiceQuotaTemplateRequestSchema = v.strictObject({
   action: v.literal("getServiceQuotaTemplate"),
-  regions: v.array(v.string()),
 });
 
 const applyServiceQuotaTemplateRequestSchema = v.strictObject({
   action: v.literal("applyServiceQuotaTemplate"),
   quotas: v.array(quotaTargetSchema),
+  removals: v.array(
+    v.strictObject({ serviceCode: v.string(), quotaCode: v.string(), region: v.string() }),
+  ),
+  allowDestructive: v.boolean(),
 });
 
 const requestServiceQuotaIncreasesRequestSchema = v.strictObject({

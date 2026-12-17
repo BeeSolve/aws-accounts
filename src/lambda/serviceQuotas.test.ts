@@ -18,6 +18,7 @@ const behavior = {
   openRequests: new Array<Record<string, unknown>>(),
   requestError: undefined as Error | undefined,
   associationError: undefined as Error | undefined,
+  deleteError: undefined as Error | undefined,
 };
 
 class RecordingQuotasClient {
@@ -41,6 +42,12 @@ class RecordingQuotasClient {
       return { Quota: { Value: behavior.currentValue } };
     if (commandName === "ListRequestedServiceQuotaChangeHistoryByQuotaCommand") {
       return { RequestedQuotas: behavior.openRequests };
+    }
+    if (
+      commandName === "DeleteServiceQuotaIncreaseRequestFromTemplateCommand" &&
+      behavior.deleteError != null
+    ) {
+      throw behavior.deleteError;
     }
     if (commandName === "RequestServiceQuotaIncreaseCommand" && behavior.requestError != null) {
       throw behavior.requestError;
@@ -71,6 +78,7 @@ function reset(): void {
   behavior.openRequests = [];
   behavior.requestError = undefined;
   behavior.associationError = undefined;
+  behavior.deleteError = undefined;
 }
 
 function callsFor(commandName: string): Array<RecordedCall> {
@@ -132,6 +140,8 @@ test("applyServiceQuotaTemplate enables access, associates and writes the entrie
       quota,
       { ...quota, quotaCode: "L-2ACBD22F", desiredValue: 500, regions: ["eu-west-1", "us-east-1"] },
     ],
+    removals: [],
+    allowDestructive: false,
   });
 
   assert.deepEqual(organizations.sent, ["EnableAWSServiceAccessCommand"]);
@@ -159,29 +169,84 @@ test("applyServiceQuotaTemplate skips the association when it already exists", a
   await serviceQuotas.applyServiceQuotaTemplate({
     organizationsClient: createOrganizationsClient().client,
     quotas: [quota],
+    removals: [],
+    allowDestructive: false,
   });
 
   assert.equal(callsFor("AssociateServiceQuotaTemplateCommand").length, 0);
+});
+
+test("applyServiceQuotaTemplate removes entries when destructive changes are allowed", async () => {
+  reset();
+  behavior.associated = true;
+
+  await serviceQuotas.applyServiceQuotaTemplate({
+    organizationsClient: createOrganizationsClient().client,
+    quotas: [],
+    removals: [{ serviceCode: "lambda", quotaCode: "L-2ACBD22F", region: "eu-west-1" }],
+    allowDestructive: true,
+  });
+
+  const deletes = callsFor("DeleteServiceQuotaIncreaseRequestFromTemplateCommand");
+  assert.deepEqual(
+    deletes.map((call) => call.input),
+    [{ ServiceCode: "lambda", QuotaCode: "L-2ACBD22F", AwsRegion: "eu-west-1" }],
+  );
+  assert.equal(deletes[0].config.region, "us-east-1");
+});
+
+test("applyServiceQuotaTemplate refuses removals without allowDestructive", async () => {
+  reset();
+  const organizations = createOrganizationsClient();
+
+  const response = await serviceQuotas.applyServiceQuotaTemplate({
+    organizationsClient: organizations.client,
+    quotas: [quota],
+    removals: [{ serviceCode: "lambda", quotaCode: "L-2ACBD22F", region: "eu-west-1" }],
+    allowDestructive: false,
+  });
+
+  assert.equal(response.success, false);
+  assert.ok("error" in response && /without allowDestructive/.test(response.error.message));
+  assert.equal(calls.length, 0);
+  assert.deepEqual(organizations.sent, []);
+});
+
+test("applyServiceQuotaTemplate ignores an entry that is already gone", async () => {
+  reset();
+  behavior.associated = true;
+  behavior.deleteError = Object.assign(new Error("gone"), { name: "NoSuchResourceException" });
+
+  const response = await serviceQuotas.applyServiceQuotaTemplate({
+    organizationsClient: createOrganizationsClient().client,
+    quotas: [],
+    removals: [{ serviceCode: "lambda", quotaCode: "L-2ACBD22F", region: "eu-west-1" }],
+    allowDestructive: true,
+  });
+
+  assert.equal(response.success, true);
 });
 
 test("getServiceQuotaTemplate reads the template through us-east-1", async () => {
   reset();
   behavior.associated = true;
   behavior.templateEntries = [
-    { ServiceCode: "lambda", QuotaCode: "L-B99A9384", DesiredValue: 1000 },
+    { ServiceCode: "lambda", QuotaCode: "L-B99A9384", DesiredValue: 1000, AwsRegion: "eu-west-1" },
+    { ServiceCode: "lambda", QuotaCode: "L-B99A9384", DesiredValue: 500, AwsRegion: "ap-south-1" },
   ];
 
-  const response = await serviceQuotas.getServiceQuotaTemplate({ regions: ["eu-west-1"] });
+  const response = await serviceQuotas.getServiceQuotaTemplate();
 
   assert.ok("entries" in response);
   assert.deepEqual(response.entries, [
     { region: "eu-west-1", serviceCode: "lambda", quotaCode: "L-B99A9384", desiredValue: 1000 },
+    { region: "ap-south-1", serviceCode: "lambda", quotaCode: "L-B99A9384", desiredValue: 500 },
   ]);
   assert.equal(response.associated, true);
   assert.ok(calls.every((call) => call.config.region === "us-east-1"));
   assert.equal(
     callsFor("ListServiceQuotaIncreaseRequestsInTemplateCommand")[0].input.AwsRegion,
-    "eu-west-1",
+    undefined,
   );
 });
 
@@ -191,7 +256,7 @@ test("getServiceQuotaTemplate treats a never-used template as not associated", a
     name: "ServiceQuotaTemplateNotInUseException",
   });
 
-  const response = await serviceQuotas.getServiceQuotaTemplate({ regions: ["eu-west-1"] });
+  const response = await serviceQuotas.getServiceQuotaTemplate();
 
   assert.ok("associated" in response);
   assert.equal(response.associated, false);
@@ -207,6 +272,8 @@ test("applyServiceQuotaTemplate associates a template that was never used", asyn
   await serviceQuotas.applyServiceQuotaTemplate({
     organizationsClient: createOrganizationsClient().client,
     quotas: [quota],
+    removals: [],
+    allowDestructive: false,
   });
 
   assert.equal(callsFor("AssociateServiceQuotaTemplateCommand").length, 1);

@@ -32,6 +32,7 @@ import {
   applyServiceQuotaTemplate,
   computeServiceQuotaTemplateChanges,
   displayServiceQuotaTemplateChanges,
+  hasServiceQuotaTemplateRemovals,
 } from "./remoteServiceQuotas.js";
 
 export async function runRemotePlan(input: RemoteCommandInput): Promise<void> {
@@ -85,7 +86,7 @@ export async function runRemotePlan(input: RemoteCommandInput): Promise<void> {
   });
 
   const quotaChanges = await computeServiceQuotaTemplateChanges({
-    quotas: config.serviceQuotas?.quotas ?? [],
+    serviceQuotas: config.serviceQuotas,
     lambdaClient: input.lambdaClient,
     lambdaArn: deployment.lambdaArn,
   });
@@ -161,7 +162,7 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
   });
 
   const quotaChanges = await computeServiceQuotaTemplateChanges({
-    quotas: config.serviceQuotas?.quotas ?? [],
+    serviceQuotas: config.serviceQuotas,
     lambdaClient: input.lambdaClient,
     lambdaArn: deployment.lambdaArn,
   });
@@ -187,7 +188,11 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
     displayPlan({ plan, stackSetOperations, logger: input.logger });
     displayServiceQuotaTemplateChanges({ changes: quotaChanges, logger: input.logger });
 
-    if (plan.operations.some(isDestructiveOperation) && !input.flags.allowDestructive) {
+    if (
+      (plan.operations.some(isDestructiveOperation) ||
+        hasServiceQuotaTemplateRemovals(quotaChanges)) &&
+      !input.flags.allowDestructive
+    ) {
       throw new Error("Destructive operations detected. Pass --allow-destructive to proceed.");
     }
 
@@ -343,6 +348,8 @@ export async function runRemoteApply(input: RemoteCommandInput): Promise<void> {
   if (quotaChanges.length > 0) {
     await applyServiceQuotaTemplate({
       quotas: config.serviceQuotas?.quotas ?? [],
+      changes: quotaChanges,
+      allowDestructive: input.flags.allowDestructive,
       lambdaClient: input.lambdaClient,
       lambdaArn: deployment.lambdaArn,
       logger: input.logger,

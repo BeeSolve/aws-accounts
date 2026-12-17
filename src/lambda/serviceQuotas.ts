@@ -6,6 +6,7 @@ import {
 } from "@aws-sdk/client-organizations";
 import {
   AssociateServiceQuotaTemplateCommand,
+  DeleteServiceQuotaIncreaseRequestFromTemplateCommand,
   GetAssociationForServiceQuotaTemplateCommand,
   GetAWSDefaultServiceQuotaCommand,
   GetServiceQuotaCommand,
@@ -21,6 +22,7 @@ import * as v from "valibot";
 import { getErrorName, mapWithConcurrency } from "../helpers.js";
 import type { LambdaResponsePayload } from "../lambdaSchemas.js";
 import { serviceQuotaAccessRoleName } from "../serviceQuotaAccess.js";
+import { buildErrorResponse } from "./helpers.js";
 
 type LambdaResponse = LambdaResponsePayload;
 
@@ -45,16 +47,10 @@ const assumedCredentialsSchema = v.object({
   SessionToken: v.string(),
 });
 
-export async function getServiceQuotaTemplate(props: {
-  regions: Array<string>;
-}): Promise<LambdaResponse> {
+export async function getServiceQuotaTemplate(): Promise<LambdaResponse> {
   const client = new ServiceQuotasClient({ region: templateApiRegion, ...sdkClientConfig });
   const associated = await isTemplateAssociated({ client });
-  const entries = associated
-    ? (
-        await Promise.all(props.regions.map((region) => listTemplateEntries({ client, region })))
-      ).flat()
-    : [];
+  const entries = associated ? await listTemplateEntries({ client }) : [];
   return {
     action: "getServiceQuotaTemplate" as const,
     success: true,
@@ -66,7 +62,16 @@ export async function getServiceQuotaTemplate(props: {
 export async function applyServiceQuotaTemplate(props: {
   organizationsClient: OrganizationsClient;
   quotas: Array<QuotaTarget>;
+  removals: Array<{ serviceCode: string; quotaCode: string; region: string }>;
+  allowDestructive: boolean;
 }): Promise<LambdaResponse> {
+  if (props.removals.length > 0 && !props.allowDestructive) {
+    return buildErrorResponse(
+      "validation",
+      `Refusing to remove ${props.removals.length} quota template entr${props.removals.length === 1 ? "y" : "ies"} without allowDestructive.`,
+    );
+  }
+
   await props.organizationsClient.send(
     new EnableAWSServiceAccessCommand({ ServicePrincipal: servicePrincipal }),
   );
@@ -85,6 +90,19 @@ export async function applyServiceQuotaTemplate(props: {
           DesiredValue: quota.desiredValue,
         }),
       );
+    }
+  }
+  for (const removal of props.removals) {
+    try {
+      await client.send(
+        new DeleteServiceQuotaIncreaseRequestFromTemplateCommand({
+          ServiceCode: removal.serviceCode,
+          QuotaCode: removal.quotaCode,
+          AwsRegion: removal.region,
+        }),
+      );
+    } catch (error: unknown) {
+      if (getErrorName(error) !== "NoSuchResourceException") throw error;
     }
   }
 
@@ -346,7 +364,6 @@ async function isTemplateAssociated(props: { client: ServiceQuotasClient }): Pro
 
 async function listTemplateEntries(props: {
   client: ServiceQuotasClient;
-  region: string;
 }): Promise<
   Array<{ region: string; serviceCode: string; quotaCode: string; desiredValue: number }>
 > {
@@ -359,17 +376,19 @@ async function listTemplateEntries(props: {
   let nextToken: string | undefined;
   do {
     const page = await props.client.send(
-      new ListServiceQuotaIncreaseRequestsInTemplateCommand({
-        AwsRegion: props.region,
-        NextToken: nextToken,
-      }),
+      new ListServiceQuotaIncreaseRequestsInTemplateCommand({ NextToken: nextToken }),
     );
     for (const entry of page.ServiceQuotaIncreaseRequestInTemplateList ?? []) {
-      if (entry.ServiceCode == null || entry.QuotaCode == null || entry.DesiredValue == null) {
+      if (
+        entry.AwsRegion == null ||
+        entry.ServiceCode == null ||
+        entry.QuotaCode == null ||
+        entry.DesiredValue == null
+      ) {
         continue;
       }
       entries.push({
-        region: props.region,
+        region: entry.AwsRegion,
         serviceCode: entry.ServiceCode,
         quotaCode: entry.QuotaCode,
         desiredValue: entry.DesiredValue,

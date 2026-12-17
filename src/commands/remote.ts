@@ -567,6 +567,7 @@ export async function applyLambdaRolePolicy(props: {
           "servicequotas:GetAssociationForServiceQuotaTemplate",
           "servicequotas:ListServiceQuotaIncreaseRequestsInTemplate",
           "servicequotas:PutServiceQuotaIncreaseRequestIntoTemplate",
+          "servicequotas:DeleteServiceQuotaIncreaseRequestFromTemplate",
         ],
         Resource: "*",
       },

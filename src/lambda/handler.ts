@@ -181,13 +181,15 @@ export async function handler(event: unknown, context?: HandlerContext): Promise
       return validateResponse(response);
     }
     if (request.action === "getServiceQuotaTemplate") {
-      const response = await getServiceQuotaTemplate({ regions: request.regions });
+      const response = await getServiceQuotaTemplate();
       return validateResponse(response);
     }
     if (request.action === "applyServiceQuotaTemplate") {
       const response = await applyServiceQuotaTemplate({
         organizationsClient,
         quotas: request.quotas,
+        removals: request.removals,
+        allowDestructive: request.allowDestructive,
       });
       return validateResponse(response);
     }
