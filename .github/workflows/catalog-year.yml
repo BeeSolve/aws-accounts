@@ -1,0 +1,105 @@
+name: Yearly catalog bump
+
+# @beesolve/iam-policy-ts and @beesolve/service-quotas-ts are versioned by date (YY.M.D), so each
+# year starts a new major version that the "^" ranges in package.json do not include. This opens a
+# pull request that moves the ranges to the new year once the first release of that year is on npm.
+# It runs daily in January because the catalogs only publish when their AWS source changes. A
+# catalog without a new-year release yet is bumped by a later run, which updates the open pull
+# request.
+
+on:
+  schedule:
+    - cron: "0 6 * 1 *"
+  workflow_dispatch:
+    inputs:
+      year:
+        description: "Two-digit year to bump to (defaults to the current year)"
+        required: false
+
+concurrency:
+  group: catalog-year
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    env:
+      CATALOG_YEAR: ${{ inputs.year }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      - name: Find this year's pull request
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          year="${CATALOG_YEAR:-$(date -u +%y)}"
+          branch="chore/catalogs-20${year}"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          closed="$(gh pr list --head "$branch" --state closed --json number --jq length)"
+          merged="$(gh pr list --head "$branch" --state merged --json number --jq length)"
+          if [ "$closed" != "0" ] || [ "$merged" != "0" ]; then
+            echo "The pull request for $branch was already merged or closed, nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$(gh pr list --head "$branch" --state open --json number --jq length)" != "0" ]; then
+            echo "open=true" >> "$GITHUB_OUTPUT"
+            git fetch origin "$branch:$branch"
+            git switch "$branch"
+          fi
+
+      - name: Decide the new range
+        id: bump
+        if: steps.existing.outputs.skip != 'true'
+        run: node scripts/bumpCatalogYear.ts
+
+      - if: steps.bump.outputs.bumped == 'true'
+        run: npm install --prefer-online --no-audit --no-fund
+
+      - if: steps.bump.outputs.bumped == 'true'
+        run: npm run check
+
+      - if: steps.bump.outputs.bumped == 'true'
+        run: npm run typecheck
+
+      - if: steps.bump.outputs.bumped == 'true'
+        run: npm run build:lambda
+
+      - if: steps.bump.outputs.bumped == 'true'
+        run: npm test
+
+      - name: Open or update the pull request
+        if: steps.bump.outputs.bumped == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.existing.outputs.branch }}
+          OPEN: ${{ steps.existing.outputs.open }}
+          SUMMARY: ${{ steps.bump.outputs.summary }}
+          YEAR: ${{ steps.bump.outputs.year }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$OPEN" != "true" ]; then
+            git switch -c "$BRANCH"
+          fi
+          git add package.json package-lock.json ".changeset/catalogs-20${YEAR}.md"
+          git commit -m "chore: use the 20${YEAR} catalogs"
+          git push origin "$BRANCH"
+          if [ "$OPEN" = "true" ]; then
+            echo "Updated the open pull request for $BRANCH."
+            exit 0
+          fi
+          gh pr create \
+            --head "$BRANCH" \
+            --title "chore: use the 20${YEAR} catalogs" \
+            --body "Moves ${SUMMARY} to the new year. The catalogs are versioned by date, so each year is a new major version that the previous range does not include. Check, typecheck, Lambda build and tests passed in the workflow run that opened this pull request. A catalog without a new-year release yet is added by a later run."

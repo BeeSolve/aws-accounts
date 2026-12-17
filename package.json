@@ -75,7 +75,7 @@
     "@aws-sdk/client-sts": "3.1189.0",
     "@aws-sdk/credential-providers": "3.1189.0",
     "@aws-sdk/s3-request-presigner": "3.1189.0",
-    "@beesolve/iam-policy-ts": "26.12.12",
+    "@beesolve/iam-policy-ts": "^26.12.17",
     "@beesolve/service-quotas-ts": "^26.12.16",
     "esbuild": "0.28.2",
     "valibot": "1.6.0"
